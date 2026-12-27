@@ -1,5 +1,7 @@
 """mergerlab: calibrated merger simulation and antitrust screening."""
 
+__version__ = "0.2.0"
+
 from .case import Analysis, Case, CaseError, analyze, load_case, parse_case
 from .demand import (
     CES,
@@ -46,7 +48,15 @@ from .metrics import (
     synergy_amounts,
     upp,
 )
-from .remedies import DivestitureOption, DivestitureReport, evaluate_divestitures
+from .quick import QuickCase, quick_case
+from .remedies import (
+    DivestitureOption,
+    DivestitureReport,
+    RemedyOption,
+    RemedyReport,
+    compare_divestitures,
+    evaluate_divestitures,
+)
 from .screens import (
     Concentration,
     concentration,
@@ -57,18 +67,26 @@ from .screens import (
     screen_us2010,
     screen_us2023,
 )
+from .sensitivity import (
+    BreakEven,
+    SensitivityEnd,
+    SensitivityReport,
+    SensitivityRow,
+    breakeven_efficiency,
+    case_sensitivity,
+    sensitivity_analysis,
+)
 from .simulate import ModelSpec, SimulationResult, simulate_merger, simulate_one
 from .supply import Equilibrium, recover_costs, solve_bertrand
 from .uncertainty import MonteCarloResult, Priors, run_monte_carlo
 from .units import Diversion, DiversionBasis, MarginKind, Margins, Ownership, ShareBasis, Shares
-
-__version__ = "0.1.0"
 
 __all__ = [
     "CES",
     "CMCR",
     "PCAIDS",
     "Analysis",
+    "BreakEven",
     "Calibration",
     "CalibrationError",
     "Case",
@@ -93,20 +111,29 @@ __all__ = [
     "NestedLogit",
     "Ownership",
     "Priors",
+    "QuickCase",
+    "RemedyOption",
+    "RemedyReport",
+    "SensitivityEnd",
+    "SensitivityReport",
+    "SensitivityRow",
     "ShareBasis",
     "Shares",
     "SimulationResult",
     "__version__",
     "analyze",
+    "breakeven_efficiency",
     "calibrate_ces",
     "calibrate_linear",
     "calibrate_logit",
     "calibrate_logit_alm",
     "calibrate_nested_logit",
     "calibrate_pcaids",
+    "case_sensitivity",
     "cmcr_from_demand",
     "cmcr_from_diversion",
     "cmcr_two_product",
+    "compare_divestitures",
     "compensating_variation",
     "concentration",
     "cost_pressure",
@@ -129,12 +156,14 @@ __all__ = [
     "parse_case",
     "pricing_pressure",
     "producer_surplus",
+    "quick_case",
     "recover_costs",
     "run_monte_carlo",
     "screen",
     "screen_eu2004",
     "screen_us2010",
     "screen_us2023",
+    "sensitivity_analysis",
     "simulate_merger",
     "simulate_one",
     "solve_bertrand",

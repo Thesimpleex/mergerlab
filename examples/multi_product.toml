@@ -1,0 +1,82 @@
+# Multi-product case for `mergerlab remedies`. All numbers are HYPOTHETICAL.
+#
+#   mergerlab remedies <this file>     ranks the divestiture of each brand of the merging firms
+#   mergerlab simulate <this file>     the merger without a remedy
+
+[case]
+name = "North / South, five brands (hypothetical)"
+description = "Hypothetical merger of two suppliers with a premium and a value brand each; East sells one value brand."
+currency = "EUR"
+period = "per year"
+revenue_unit = "million"
+source = "Hypothetical numbers supplied with mergerlab; no real company or market."
+disclaimer = "Hypothetical example. Model output, not legal, antitrust or investment advice."
+
+[market]
+share_basis = "revenue"
+revenue = 800.0
+outside_share = 0.18
+outside_price = 1.2
+
+[[products]]
+name = "North Premium"
+owner = "North"
+price = 1.5
+share = 0.18
+margin = 0.30                # one margin is enough; the others follow from the demand form
+nest = 1                     # premium segment
+
+[[products]]
+name = "North Value"
+owner = "North"
+price = 1.2
+share = 0.10
+nest = 2                     # value segment
+
+[[products]]
+name = "South Premium"
+owner = "South"
+price = 1.4
+share = 0.10
+nest = 1
+
+[[products]]
+name = "South Value"
+owner = "South"
+price = 1.1
+share = 0.14
+nest = 2
+
+[[products]]
+name = "East Value"
+owner = "East"
+price = 1.1
+share = 0.30
+nest = 2
+
+[merger]
+parties = ["North", "South"]
+efficiency = 0.0
+
+[models]
+include = ["logit", "nested_logit", "ces", "linear"]
+
+[models.nested_logit]
+sigma = 0.3
+
+[models.linear]
+fill_margins = "logit"
+
+[uncertainty]
+draws = 500
+seed = 1
+margin_halfwidth = 0.10
+sigma_range = [0.1, 0.5]
+outside_share_range = [0.10, 0.30]
+diversion_concentration = 30.0
+
+[assumptions]
+notes = [
+  "All inputs are hypothetical.",
+  "A divested brand goes to an independent owner at the brand's existing marginal cost.",
+]

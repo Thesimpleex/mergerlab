@@ -23,6 +23,15 @@ def money(x: float | None, currency: str = "USD", unit: str = "", digits: int = 
     return f"{sign}{sym}{abs(x):,.{digits}f}{suffix}"
 
 
+def amount(
+    x: float | None, sales: float, absolute: bool, currency: str = "USD", unit: str = ""
+) -> str:
+    """Money if the case has an absolute scale, otherwise a percentage of ``sales``."""
+    if x is None:
+        return "-"
+    return money(x, currency, unit) if absolute else pct(x / sales, signed=False)
+
+
 def points(x: float) -> str:
     """HHI points with thousands separator."""
     return f"{x:,.0f}"

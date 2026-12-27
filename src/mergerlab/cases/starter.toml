@@ -1,0 +1,92 @@
+# Starter case for mergerlab. All numbers are HYPOTHETICAL: replace them with your own.
+#
+#   mergerlab simulate    <this file>                      screens, price effects, synergies
+#   mergerlab simulate    <this file> --report memo.html   the same as an HTML memo
+#   mergerlab sensitivity <this file>                      which assumption drives the answer
+#
+# Shares, margins and savings are fractions of one (0.30 is 30%).
+
+[case]
+name = "Alpha / Beta (hypothetical)"
+description = "Hypothetical merger of the second and third largest of four suppliers."
+currency = "EUR"
+period = "per year"
+revenue_unit = "million"
+source = "Hypothetical numbers supplied with mergerlab; no real company or market."
+disclaimer = "Hypothetical example. Model output, not legal, antitrust or investment advice."
+
+[market]
+share_basis = "revenue"      # "revenue" or "quantity": what the shares below are shares of
+revenue = 500.0              # annual sales of the listed products, in revenue_unit; optional
+outside_share = 0.20         # everything customers buy instead; drop it if shares sum to one
+outside_price = 2.0          # its price; needed to convert between revenue and unit shares
+
+# One block per product. A firm with several products repeats its name under owner.
+[[products]]
+name = "Alpha"
+owner = "Alpha"
+price = 2.0
+share = 0.22
+margin = 0.30                # Lerner margin (price - marginal cost) / price; one is enough
+nest = 1                     # products in the same nest are closer substitutes (nested logit)
+
+[[products]]
+name = "Beta"
+owner = "Beta"
+price = 1.9
+share = 0.18
+nest = 1
+
+[[products]]
+name = "Gamma"
+owner = "Gamma"
+price = 2.1
+share = 0.25
+nest = 2
+
+[[products]]
+name = "Delta"
+owner = "Delta"
+price = 2.0
+share = 0.15
+nest = 2
+
+[merger]
+parties = ["Alpha", "Beta"]  # owner names
+efficiency = 0.0             # marginal-cost saving on the merging products (0.05 is 5%)
+
+[models]
+include = ["logit", "nested_logit", "ces", "linear", "pcaids"]
+
+[models.nested_logit]
+sigma = 0.3                  # 0: nests do not matter; towards 1: substitution within the nest
+
+[models.linear]
+fill_margins = "logit"       # linear demand needs every margin; take missing ones from logit
+
+[models.pcaids]
+product = "Alpha"            # its own-price elasticity is -1 / margin
+market_elasticity = -1.0     # reaction of the whole market to a general price increase
+
+[uncertainty]                # ranges for the Monte Carlo bands and for `mergerlab sensitivity`
+draws = 500
+seed = 1
+margin_halfwidth = 0.10      # margins vary by plus or minus 10 percentage points
+sigma_range = [0.1, 0.5]
+market_elasticity_range = [-1.5, -0.5]
+outside_share_range = [0.10, 0.30]
+diversion_concentration = 30.0   # spread of linear-demand diversion; larger is tighter
+
+[screens]
+rulesets = ["us2023", "us2010", "eu2004"]
+outside = "atomistic"        # "exclude" computes the HHI without the outside good
+
+[hypothetical_monopolist]    # is this set of products a relevant market? optional
+products = ["Alpha", "Beta"]
+ssnip = 0.05
+
+[assumptions]                # printed in the HTML memo
+notes = [
+  "All inputs are hypothetical.",
+  "Only the margin of Alpha is given; the other margins follow from each demand form.",
+]

@@ -12,9 +12,11 @@ from html import escape
 from pathlib import Path
 
 from . import __version__
-from .case import Analysis
-from .formatting import money, pct, points
+from .case import Analysis, Case
+from .formatting import amount, money, pct, points
+from .sensitivity import SensitivityReport, SensitivityRow, case_sensitivity
 from .summary import ModelRow, Summary, summarize
+from .terminal import end_notes, input_value, nice_ticks
 
 _CSS = """
 :root { --ink:#111111; --ink2:#3d3d3d; --muted:#6b6b6b; --grid:#e8e8e8; --rule:#d9d9d9;
@@ -72,10 +74,13 @@ tr.total td { font-weight:500; border-top:1px solid var(--ink); border-bottom:0;
 .small { font-size:13px; color:var(--ink2); } .dim { color:var(--muted); }
 .exh { margin-top:64px; }
 .exh .chart { display:block; margin:6px 0 0; } .chart text { font-family:inherit; }
-.chart .halo { paint-order:stroke; stroke:#fff; stroke-width:5px; stroke-linejoin:round; }
+.exh .chart.narrow { display:none; }
+.chart .halo { paint-order:stroke; stroke:#fff; stroke-width:4px; stroke-linejoin:round; }
+.scroll { overflow-x:auto; }
 .src { border-top:1px solid var(--rule); margin-top:14px; padding-top:10px; font-size:12px;
   color:var(--muted); }
 .note { font-size:12.5px; color:var(--muted); margin-top:10px; max-width:none; }
+ul.plain.note { margin-top:12px; max-width:none; }
 ul.plain { margin:0 0 12px; padding-left:20px; max-width:760px; } ul.plain li { margin:0 0 6px; }
 footer { margin-top:72px; padding-top:16px; border-top:1px solid var(--rule); font-size:12.5px;
   color:var(--muted); }
@@ -85,11 +90,18 @@ footer p { max-width:none; margin:0 0 4px; }
 @media (max-width: 760px) { main { padding:40px 22px 56px; } h1 { font-size:34px; }
   .keyfigs { grid-template-columns:1fr 1fr !important; }
   .kf:nth-child(odd) { padding-left:0; border-left:0; }
+  .kf .v { font-size:27px; } h2 { font-size:22px; }
+  .exh .chart.wide { display:none; } .exh .chart.narrow { display:block; }
+  .scroll table { min-width:560px; } .scroll table.wrap { min-width:0; }
+  table.wrap thead { display:none; } table.wrap, table.wrap tbody { display:block; }
+  table.wrap tr { display:block; padding:12px 0; border-bottom:1px solid var(--grid); }
+  table.wrap td { display:block; padding:2px 0; border:0; }
+  table.wrap tr td:first-child { font-weight:500; }
   .findings .row { grid-template-columns:1fr; gap:4px; } }
 """
 
 _INK, _INK2, _MUTED, _GRID, _RULE = "#111111", "#3d3d3d", "#6b6b6b", "#e8e8e8", "#d9d9d9"
-_ACCENT, _SOFT = "#c8102e", "#f3d0d6"
+_ACCENT, _SOFT, _BAR = "#c8102e", "#f3d0d6", "#bdbdbd"
 
 _TAG = {
     "presumed_harmful": ("red", "Presumption triggered"),
@@ -98,6 +110,17 @@ _TAG = {
     "unlikely_concerns": ("grey", "Concerns unlikely"),
     "no_presumption": ("grey", "No presumption"),
 }
+
+
+def _amount(case: Case, x: float | None) -> str:
+    m = case.market
+    return amount(x, m.inside_revenue, m.revenue is not None, case.currency, case.revenue_unit)
+
+
+def _unit(case: Case) -> str:
+    if case.market.revenue is None:
+        return "% of the listed products' sales"
+    return " ".join(f"{case.currency} {case.revenue_unit} {case.period}".split())
 
 
 def _range_text(r: tuple[float, float] | None, fmt) -> str:
@@ -130,13 +153,6 @@ def _avg(r: ModelRow) -> float:
     return r.average_change
 
 
-def _ticks(xmax: float) -> list[float]:
-    """Axis ticks from zero up to the first tick at or above ``xmax``."""
-    step = next(t for t in (0.01, 0.02, 0.05, 0.1, 0.2, 0.5) if xmax / t <= 8)
-    n = int(xmax / step - 1e-9) + 1
-    return [k * step for k in range(n + 1)]
-
-
 _WORDS = {
     1: "one",
     2: "two",
@@ -159,150 +175,205 @@ def _join(names: Sequence[str]) -> str:
     return " and ".join(names) if len(names) <= 2 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
+class _Canvas:
+    """SVG canvas with a percentage axis: grid lines, tick labels and an axis title."""
+
+    def __init__(
+        self, size: str, left: int, plot_height: float, lo: float, hi: float, title: str, aria: str
+    ) -> None:
+        self.narrow = size == "narrow"
+        self.width = 380 if self.narrow else 880
+        self.left, self.right, self.top = left, 26 if self.narrow else 30, 12
+        self.bottom = self.top + plot_height
+        self.ticks = nice_ticks(lo, hi, 4 if self.narrow else 8)
+        self.height = self.bottom + 48
+        self.out = [
+            f'<svg class="chart {size}" viewBox="0 0 {self.width} {self.height:.0f}" width="100%" '
+            f'role="img" aria-label="{escape(aria)}">'
+        ]
+        for t in self.ticks:
+            x = self.x(t)
+            self.line(x, self.top, x, self.bottom, _GRID)
+            self.line(x, self.bottom, x, self.bottom + 5, _INK)
+            self.text(x, self.bottom + 20, f"{100 * t:g}%", 12, _MUTED, "middle")
+        self.line(left, self.bottom, self.width - self.right, self.bottom, _INK)
+        self.text(
+            (left + self.width - self.right) / 2, self.bottom + 40, title, 12, _INK2, "middle"
+        )
+
+    def x(self, v: float) -> float:
+        lo, hi = self.ticks[0], self.ticks[-1]
+        return self.left + (self.width - self.left - self.right) * (v - lo) / (hi - lo)
+
+    def line(
+        self, x1: float, y1: float, x2: float, y2: float, colour: str, width: float = 1
+    ) -> None:
+        self.out.append(
+            f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{colour}" '
+            f'stroke-width="{width:g}"/>'
+        )
+
+    def rect(self, x1: float, x2: float, y: float, h: float, colour: str) -> None:
+        self.out.append(
+            f'<rect x="{x1:.1f}" y="{y - h / 2:.1f}" width="{max(x2 - x1, 1):.1f}" '
+            f'height="{h:g}" fill="{colour}"/>'
+        )
+
+    def dot(self, x: float, y: float, colour: str) -> None:
+        self.out.append(
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="5.5" fill="{colour}" stroke="#fff" '
+            'stroke-width="1.5"/>'
+        )
+
+    def text(
+        self,
+        x: float,
+        y: float,
+        text: str,
+        size: float,
+        colour: str,
+        anchor: str = "start",
+        weight: int = 400,
+        halo: bool = False,
+    ) -> None:
+        cls = ' class="halo"' if halo else ""
+        self.out.append(
+            f'<text{cls} x="{x:.1f}" y="{y:.1f}" font-size="{size:g}" fill="{colour}" '
+            f'text-anchor="{anchor}" font-weight="{weight}">{escape(text)}</text>'
+        )
+
+    def svg(self) -> str:
+        return "".join([*self.out, "</svg>"])
+
+
 def _forms_chart(
     rows: Sequence[tuple[str, float, tuple[float, float, float] | None]],
     ensemble: tuple[float, float, float] | None,
-    callout_note: str,
+    axis: str,
     aria: str,
 ) -> str:
-    """Dot-and-band exhibit: point estimate and 5th to 95th percentile band per demand form.
+    """Point estimate, median and 5th to 95th percentile band per demand form.
 
-    The form with the largest point estimate is drawn in red and carries the callout; the
-    ensemble of all forms sits below a hairline.
+    Every value is printed above its point; the form with the largest point estimate is red. The
+    ensemble of all forms sits below a hairline. Returned twice, for wide and narrow windows.
     """
     if not rows:
         return ""
     values = [v for _, v, _ in rows]
-    highs = [b[2] for _, _, b in rows if b] + values + ([ensemble[2]] if ensemble else [])
-    ticks = _ticks(max(max(highs) * 1.14, 0.02))
-    left, right, top, rh, gap = 164, 28, 14, 50, 22
-    width = 880
-    n = len(rows)
-    plot_h = rh * n + (gap + rh if ensemble else 0)
-    bottom = top + plot_h
-    height = bottom + 34
+    bands = [b for _, _, b in rows if b] + ([ensemble] if ensemble else [])
+    lo = min(values + [b[0] for b in bands])
+    hi = max(values + [b[2] for b in bands])
+    hot = max(range(len(rows)), key=lambda i: rows[i][1])
 
-    def x(v: float) -> float:
-        return left + (width - left - right) * v / ticks[-1]
+    def draw(size: str) -> str:
+        rh, gap = 48, 14
+        plot = rh * len(rows) + (gap + rh if ensemble else 0)
+        c = _Canvas(size, 104 if size == "narrow" else 150, plot, lo, max(hi, 0.02), axis, aria)
 
-    def y(i: int) -> float:
-        return top + rh * i + rh / 2
+        def row(
+            y: float,
+            label: str,
+            value: float | None,
+            band: tuple[float, float, float] | None,
+            red: bool,
+        ) -> None:
+            strong = _ACCENT if red else _INK2
+            c.text(c.left - 14, y + 4.5, label, 13, strong, "end", 500 if red else 400)
+            if band:
+                c.rect(c.x(band[0]), c.x(band[2]), y, 12, _SOFT if red else _RULE)
+                c.line(c.x(band[1]), y - 6, c.x(band[1]), y + 6, strong, 1.5)
+            if value is not None:
+                c.dot(c.x(value), y, strong)
+            shown = value if value is not None else band[1] if band else None
+            if shown is not None:
+                c.text(
+                    c.x(shown),
+                    y - 12,
+                    f"{100 * shown:.1f}%",
+                    12.5,
+                    _ACCENT if red else _INK,
+                    "middle",
+                    500 if red else 400,
+                )
 
-    hot = max(range(n), key=lambda i: rows[i][1])
-    out = [
-        f'<svg class="chart" viewBox="0 0 {width} {height}" width="100%" role="img" '
-        f'aria-label="{escape(aria)}">'
-    ]
-    for tk in ticks:
-        out.append(
-            f'<line x1="{x(tk):.1f}" x2="{x(tk):.1f}" y1="{top}" y2="{bottom}" '
-            f'stroke="{_GRID}" stroke-width="1"/>'
-        )
-        out.append(
-            f'<line x1="{x(tk):.1f}" x2="{x(tk):.1f}" y1="{bottom}" y2="{bottom + 5}" '
-            f'stroke="{_INK}" stroke-width="1"/>'
-            f'<text x="{x(tk):.1f}" y="{bottom + 22}" font-size="12" fill="{_MUTED}" '
-            f'text-anchor="middle">{100 * tk:.0f}%</text>'
-        )
-    out.append(
-        f'<line x1="{left}" x2="{width - right}" y1="{bottom}" y2="{bottom}" '
-        f'stroke="{_INK}" stroke-width="1"/>'
-    )
-    boxes: list[tuple[float, float, float, float]] = []
-    for i, (label, value, band) in enumerate(rows):
-        yy = y(i)
-        red = i == hot
-        out.append(
-            f'<text x="{left - 16}" y="{yy + 4.5:.1f}" font-size="13.5" '
-            f'fill="{_ACCENT if red else _INK2}" font-weight="{500 if red else 400}" '
-            f'text-anchor="end">{escape(label)}</text>'
-        )
-        lo_x = hi_x = x(value)
-        if band:
-            lo_x, hi_x = x(band[0]), x(band[2])
-            out.append(
-                f'<line x1="{lo_x:.1f}" x2="{hi_x:.1f}" y1="{yy:.1f}" y2="{yy:.1f}" '
-                f'stroke="{_SOFT if red else _RULE}" stroke-width="10" stroke-linecap="round"/>'
+        for i, (label, value, band) in enumerate(rows):
+            row(c.top + rh * i + rh * 0.62, label, value, band, i == hot)
+        if ensemble:
+            y = c.top + rh * len(rows)
+            c.line(0 if c.narrow else 20, y + gap / 2, c.width - c.right, y + gap / 2, _RULE)
+            row(y + gap + rh * 0.62, "Ensemble", None, ensemble, False)
+        return c.svg()
+
+    return draw("wide") + draw("narrow")
+
+
+_CHART_ROWS = 12
+
+
+def _tornado_chart(r: SensitivityReport, axis: str) -> str:
+    """Average price effect at both ends of every input's range, largest swing first."""
+    entries: list[tuple[str, str, float, float, float | None, str, str]] = []
+
+    def ends(row: SensitivityRow) -> tuple[str, str]:
+        lo, hi = row.effects
+        left, right = f"{100 * lo:.1f}%", f"{100 * hi:.1f}%"
+        for end in (row.low, row.high):
+            if not end.ok and end.limit_change is not None and end.limit_value is not None:
+                note = f"{100 * end.limit_change:.1f}% (limit, {input_value(row, end.limit_value)})"
+                if end.limit_change >= row.base_change:
+                    right = note
+                else:
+                    left = note
+        return left, right
+
+    for row in r.rows[:_CHART_ROWS]:
+        lo, hi = row.effects
+        rng = f"{input_value(row, row.low.value)} to {input_value(row, row.high.value)}"
+        entries.append((row.label, f"{rng}, {row.form}", lo, hi, row.base_change, *ends(row)))
+    if r.form_range is not None and len(r.base) > 1:
+        (lo_form, lo_v), (hi_form, hi_v) = r.form_range
+        what = f"{lo_form} to {hi_form.lower()}"
+        entries.append(
+            (
+                "Choice of demand form",
+                what,
+                lo_v,
+                hi_v,
+                None,
+                f"{100 * lo_v:.1f}%",
+                f"{100 * hi_v:.1f}%",
             )
-        boxes.append((min(lo_x, x(value)) - 14, yy - 22, max(hi_x, x(value)) + 14, yy + 14))
-        if not red:
-            out.append(
-                f'<circle cx="{x(value):.1f}" cy="{yy:.1f}" r="6" fill="{_INK2}" '
-                f'stroke="#fff" stroke-width="1.5"/>'
-                f'<text x="{x(value):.1f}" y="{yy - 13:.1f}" font-size="12.5" fill="{_INK}" '
-                f'text-anchor="middle">{100 * value:.1f}%</text>'
-            )
-    if ensemble:
-        yy = y(n) + gap
-        out.append(
-            f'<line x1="{left - 150}" x2="{width - right}" y1="{top + rh * n + gap / 2:.1f}" '
-            f'y2="{top + rh * n + gap / 2:.1f}" stroke="{_RULE}" stroke-width="1"/>'
         )
-        out.append(
-            f'<text x="{left - 16}" y="{yy + 4.5:.1f}" font-size="13.5" font-weight="500" '
-            f'fill="{_INK}" text-anchor="end">Ensemble</text>'
-            f'<line x1="{x(ensemble[0]):.1f}" x2="{x(ensemble[2]):.1f}" y1="{yy:.1f}" '
-            f'y2="{yy:.1f}" stroke="{_INK2}" stroke-width="10" stroke-linecap="round"/>'
-            f'<line x1="{x(ensemble[1]):.1f}" x2="{x(ensemble[1]):.1f}" y1="{yy - 6:.1f}" '
-            f'y2="{yy + 6:.1f}" stroke="#fff" stroke-width="2"/>'
-            f'<text x="{x(ensemble[2]) + 14:.1f}" y="{yy + 4.5:.1f}" font-size="12.5" '
-            f'fill="{_INK}">median {100 * ensemble[1]:.1f}%</text>'
-        )
-    others = [b for i, b in enumerate(boxes) if i != hot]
-    if ensemble:
-        yy = y(n) + gap
-        others.append((x(ensemble[0]) - 14, yy - 22, x(ensemble[2]) + 120, yy + 14))
-    out.append(
-        _callout(x(rows[hot][1]), y(hot), f"{100 * rows[hot][1]:.1f}%", callout_note, others)
-    )
-    out.append("</svg>")
-    return "".join(out)
+    entries.sort(key=lambda e: e[2] - e[3])
+    lows, highs = min(e[2] for e in entries), max(e[3] for e in entries)
+    aria = "Average price change at the low and high end of each assumption's range"
 
+    def draw(size: str) -> str:
+        narrow = size == "narrow"
+        rh = 58 if narrow else 44
+        c = _Canvas(size, 34 if narrow else 250, rh * len(entries), lows, highs * 1.16, axis, aria)
+        for i, (label, detail, lo, hi, base, left, right) in enumerate(entries):
+            red = i == 0
+            y = c.top + rh * i + rh * (0.72 if narrow else 0.5)
+            colour = _ACCENT if red else _INK
+            if narrow:
+                weight = 500 if red else 400
+                c.text(4, y - 16, f"{label}: {detail}", 12, colour, "start", weight, halo=True)
+            else:
+                c.text(c.left - 48, y - 2, label, 13, colour, "end", 500 if red else 400)
+                c.text(c.left - 48, y + 14, detail, 12, _MUTED, "end")
+            c.rect(c.x(lo), c.x(hi), y, 16, _ACCENT if red else _BAR)
+            if base is not None:
+                c.line(c.x(base), y - 11, c.x(base), y + 11, _INK, 2)
+            room = c.width - c.x(hi) - 8 > 6.2 * len(right)
+            c.text(c.x(lo) - 7, y + 4.5, left, 12, _INK, "end", halo=True)
+            if room:
+                c.text(c.x(hi) + 7, y + 4.5, right, 12, _INK)
+            else:
+                c.text(c.x(hi) + 7, y + 4.5, right.split(" (")[0], 12, _INK)
+        return c.svg()
 
-def _callout(
-    cx: float,
-    cy: float,
-    value: str,
-    note: str,
-    boxes: list[tuple[float, float, float, float]],
-) -> str:
-    """Red key number tied to a data point by a hairline, placed where no other mark is."""
-    lines = note.split("\n")
-    w = max(len(s) for s in lines) * 6.3 + 6
-    h = 30 + 17 * len(lines)
-    slots = [(cx + 38, cy + 16), (cx - 38 - w, cy + 16)]
-    slot = next(
-        (
-            s
-            for s in slots
-            if all(s[0] + w < b[0] or s[0] > b[2] or s[1] + h < b[1] or s[1] > b[3] for b in boxes)
-            and s[0] >= 164
-            and s[0] + w <= 860
-        ),
-        None,
-    )
-    if slot is None:
-        return (
-            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="6.5" fill="{_ACCENT}" stroke="#fff" '
-            f'stroke-width="1.5"/><text x="{cx:.1f}" y="{cy - 13:.1f}" font-size="12.5" '
-            f'font-weight="500" fill="{_ACCENT}" text-anchor="middle">{escape(value)}</text>'
-        )
-    sx, sy = slot
-    anchor_x = sx - 6 if sx > cx else sx + w + 6
-    parts = [
-        f'<line x1="{cx:.1f}" y1="{cy:.1f}" x2="{anchor_x:.1f}" y2="{sy + 4:.1f}" '
-        f'stroke="{_ACCENT}" stroke-width="1"/>',
-        f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="6.5" fill="{_ACCENT}" stroke="#fff" '
-        f'stroke-width="1.5"/>',
-        f'<text class="halo" x="{sx:.1f}" y="{sy + 26:.1f}" font-size="30" font-weight="300" '
-        f'fill="{_ACCENT}">{escape(value)}</text>',
-    ]
-    for k, line in enumerate(lines):
-        parts.append(
-            f'<text class="halo" x="{sx:.1f}" y="{sy + 48 + 17 * k:.1f}" font-size="12.5" '
-            f'fill="{_INK2}">{escape(line)}</text>'
-        )
-    return "".join(parts)
+    return draw("wide") + draw("narrow")
 
 
 def _exhibit(number: int, topic: str, title: str, subtitle: str, chart: str, source: str) -> str:
@@ -385,7 +456,7 @@ def _screens_section(an: Analysis) -> str:
     return (
         '<section id="screens"><div class="kicker">Structural screens</div>'
         f"<h2>{escape(head)}</h2>"
-        "<table><thead><tr><th>Rule set</th><th>Reading</th><th>Basis</th></tr></thead>"
+        "<table class='wrap'><thead><tr><th>Rule set</th><th>Reading</th><th>Basis</th></tr></thead>"
         f"<tbody>{''.join(rows)}</tbody></table>"
         "<p class='note'>Screens are first indicators, not findings. The 2023 U.S. presumption "
         "is rebuttable and not meeting it is no safe harbour; EU paragraph 21 states that its "
@@ -417,7 +488,7 @@ def _market_section(an: Analysis) -> str:
         f"Total sales of the products shown: {money(m.revenue, case.currency, case.revenue_unit)} "
         f"{escape(case.period)}."
         if m.revenue is not None
-        else "No absolute scale given: money amounts are per unit of inside sales."
+        else "No revenue given: amounts are percentages of the sales of the products shown."
     )
     src = f"<p class='note'>{escape(case.source)}</p>" if case.source else ""
     return (
@@ -434,10 +505,14 @@ def _market_section(an: Analysis) -> str:
 def _mc_source(an: Analysis, s: Summary, what: str) -> str:
     if s.mc_draws:
         key = (
-            f"Dot: point estimate; bar: 5th to 95th percentile of {s.mc_draws:,} Monte Carlo "
-            "draws per form"
+            f"Dot and number: point estimate; bar: 5th to 95th percentile of {s.mc_draws:,} Monte "
+            "Carlo draws per form; line: their median"
         )
-        key += "; ensemble: all forms, equal weight. " if s.ensemble_band else ". "
+        key += (
+            "; ensemble: all forms, equal weight, number at the median. "
+            if s.ensemble_band
+            else ". "
+        )
     else:
         key = "Dot: point estimate. "
     return f"{key}Source: mergerlab {__version__}, {an.case.name}. {what}"
@@ -451,18 +526,10 @@ def _price_exhibit(an: Analysis, s: Summary) -> str:
         return ""
     ranked = sorted(ok, key=lambda r: -_avg(r))
     names = " and ".join(case.market.labels[i] for i in sim.parties)
-    top = ranked[0]
-    rest = ranked[1:]
-    note = ""
-    if rest:
-        note = (
-            f"{top.label}; the other {_count(len(rest))} predict\n"
-            f"{_range_text((min(_avg(r) for r in rest), max(_avg(r) for r in rest)), lambda v: pct(v, signed=False))}"
-        )
     chart = _forms_chart(
         [(r.label, _avg(r), r.band) for r in ranked],
         s.ensemble_band,
-        note or top.label,
+        "Average price change of the merging firms, %",
         "Predicted price increase by demand form with Monte Carlo bands",
     )
     title = (
@@ -554,22 +621,11 @@ def _synergy_exhibit(an: Analysis, s: Summary) -> str:
         return ""
     ranked = sorted(ok, key=lambda r: -_avg(r))
     top = max(ranked, key=lambda r: r.cmcr_average or 0.0)
-    low = min(ranked, key=lambda r: r.cmcr_average or 0.0)
     names = " and ".join(case.market.labels[i] for i in sim.parties)
-    cmcr_money = (
-        money(top.synergy_total, case.currency, case.revenue_unit)
-        if case.market.revenue is not None
-        else None
-    )
-    note = (
-        "of marginal cost"
-        + (f", or {cmcr_money} {case.period}" if cmcr_money else "")
-        + f"\n{low.label} needs {pct(low.cmcr_average, signed=False)}"
-    )
     chart = _forms_chart(
         [(r.label, r.cmcr_average or 0.0, r.cmcr_band) for r in ranked],
         s.ensemble_cmcr_band,
-        note if len(ranked) > 1 else "of marginal cost",
+        "Marginal-cost saving, % of marginal cost",
         "Compensating marginal cost reduction by demand form with Monte Carlo bands",
     )
     title = (
@@ -604,15 +660,11 @@ def _synergy_section(an: Analysis, s: Summary) -> str:
         body.append(
             f"<tr><td>{escape(r.label)}</td><td class='n'>{pct(r.cmcr_average, signed=False)}</td>"
             f"<td class='n'>{band}</td>"
-            f"<td class='n'>{money(r.synergy_total, case.currency, case.revenue_unit)}</td></tr>"
+            f"<td class='n'>{_amount(case, r.synergy_total)}</td></tr>"
         )
-    unit = (
-        f"{case.currency} {case.revenue_unit} {case.period}".strip()
-        if case.market.revenue is not None
-        else "per unit of inside sales"
-    )
+    unit = _unit(case)
     rng_c = _range_text(s.cmcr_range, lambda v: pct(v, signed=False))
-    rng_s = _range_text(s.synergy_range, lambda v: money(v, case.currency, case.revenue_unit))
+    rng_s = _range_text(s.synergy_range, lambda v: _amount(case, v))
     return (
         '<section id="synergies" style="margin-top:40px"><h3>Synergies by demand form</h3>'
         "<p>The compensating marginal cost reduction (CMCR, Werden 1996) is the cost saving on the "
@@ -629,6 +681,87 @@ def _synergy_section(an: Analysis, s: Summary) -> str:
     )
 
 
+def _sensitivity_exhibit(an: Analysis, r: SensitivityReport) -> str:
+    case = an.case
+    if not r.rows:
+        return ""
+    names = _join([case.market.labels[i] for i in r.parties])
+    top = r.rows[0]
+    lo, hi = top.effects
+    form = top.form if top.form.isupper() else top.form.lower()
+    title = (
+        f"The {top.label[0].lower() + top.label[1:]} matters most: under {form} demand the price effect "
+        f"runs from {pct(lo, signed=False)} to {pct(hi, signed=False)}"
+    )
+    if r.form_range is not None and len(r.base) > 1:
+        (_, a), (_, b) = r.form_range
+        if b - a > hi - lo:
+            title = (
+                f"The choice of demand form matters most: {pct(a, signed=False)} to "
+                f"{pct(b, signed=False)} with every input at its base value"
+            )
+    source = (
+        "Bar: effect at the two ends of the range, other inputs at base values; black line: base "
+        "case. "
+    )
+    if any(not e.ok for x in r.rows for e in (x.low, x.high)):
+        source += "Limit: last value of the input that can be calibrated. "
+    if any(x.input == "diversion" for x in r.rows):
+        source += "Diversion moves between the 5th and 95th percentile of its distribution. "
+    if len(r.rows) > _CHART_ROWS:
+        source += f"{len(r.rows) - _CHART_ROWS} rows with smaller swings are not shown. "
+    source += f"Source: mergerlab {__version__}, {case.name}."
+    exhibit = _exhibit(
+        3,
+        "Sensitivity",
+        title,
+        f"Average price change of {names} when one assumption moves across its range",
+        _tornado_chart(r, "Average price change of the merging firms, %"),
+        source,
+    )
+    notes = "".join(f"<li>{escape(n)}</li>" for n in end_notes(r))
+    if r.not_varied:
+        notes += f"<li>Not varied: {escape('; '.join(r.not_varied))}.</li>"
+    return exhibit + (f"<ul class='plain note'>{notes}</ul>" if notes else "")
+
+
+def _breakeven_section(an: Analysis, r: SensitivityReport) -> str:
+    case = an.case
+    names = [case.market.labels[i] for i in r.parties]
+    body = []
+    for b in r.breakeven:
+        if b.status == "calibration_failed":
+            continue
+        saving = pct(b.saving, signed=False) if b.ok else b.status.replace("_", " ")
+        prices = (
+            "-"
+            if b.price_change is None
+            else "<br>".join(
+                f"{escape(n)} {pct(float(c), 2)}"
+                for n, c in zip(names, b.price_change, strict=True)
+            )
+        )
+        body.append(
+            f"<tr><td>{escape(b.form)}</td><td class='n'>{pct(b.average_change_without)}</td>"
+            f"<td class='n'><b>{saving}</b></td><td class='n'>{_amount(case, b.saving_amount)}</td>"
+            f"<td class='n'>{pct(b.cmcr_average, signed=False)}</td><td class='n'>{prices}</td></tr>"
+        )
+    if not body:
+        return ""
+    return (
+        '<section id="breakeven" style="margin-top:40px"><h3>Break-even efficiency</h3>'
+        "<p>One marginal-cost saving for all merging products at which their average price does "
+        "not rise, solved with the full post-merger equilibrium. The CMCR beside it is a separate "
+        "saving per product that leaves every single price unchanged; the two agree when that "
+        "saving is the same percentage for each merging product.</p>"
+        '<table class="fit"><thead><tr><th>Demand form</th>'
+        "<th class='n'>Without saving</th><th class='n'>Break-even saving</th>"
+        f"<th class='n'>{escape(_unit(case))}</th><th class='n'>CMCR (average)</th>"
+        "<th class='n'>Prices at break-even</th></tr></thead>"
+        f"<tbody>{''.join(body)}</tbody></table></section>"
+    )
+
+
 def _welfare_section(an: Analysis, s: Summary) -> str:
     case = an.case
     if not any(r.status == "ok" for r in s.rows):
@@ -639,9 +772,9 @@ def _welfare_section(an: Analysis, s: Summary) -> str:
             continue
         body.append(
             f"<tr><td>{escape(r.label)}</td>"
-            f"<td class='n'>{money(r.consumer_harm, case.currency, case.revenue_unit)}</td>"
+            f"<td class='n'>{_amount(case, r.consumer_harm)}</td>"
             f"<td class='n'>{pct(r.consumer_harm_share, signed=False)}</td>"
-            f"<td class='n'>{money(r.party_surplus_change, case.currency, case.revenue_unit)}</td></tr>"
+            f"<td class='n'>{_amount(case, r.party_surplus_change)}</td></tr>"
         )
     harm = ""
     if s.harm_range and case.market.revenue is not None:
@@ -824,10 +957,14 @@ def _summary_section(an: Analysis, s: Summary) -> str:
     )
 
 
-def render_report(an: Analysis) -> str:
-    """Render the analysis as one self-contained HTML document."""
+def render_report(an: Analysis, sensitivity: SensitivityReport | None = None) -> str:
+    """Render the analysis as one self-contained HTML document.
+
+    The sensitivity analysis of the case is computed here unless it is passed in.
+    """
     case = an.case
     s = summarize(an)
+    sens = sensitivity if sensitivity is not None else case_sensitivity(case)
     eff = (
         f" &middot; {case.efficiency:.0%} cost saving on the merging products simulated"
         if case.efficiency > 0
@@ -840,11 +977,14 @@ def render_report(an: Analysis) -> str:
         f'<div id="price-block">{_price_exhibit(an, s)}{_effects_section(an, s)}</div>',
         _synergy_exhibit(an, s),
         _synergy_section(an, s),
+        f'<div id="sensitivity-block">{_sensitivity_exhibit(an, sens)}{_breakeven_section(an, sens)}</div>',
         _welfare_section(an, s),
         _hm_section(an, s),
         _diagnostics_section(an, s),
         _assumptions_section(an),
     ]
+    body = "".join(sections).replace("<table", '<div class="scroll"><table')
+    body = body.replace("</table>", "</table></div>")
     html = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -858,7 +998,7 @@ def render_report(an: Analysis) -> str:
 &middot; parties: {escape(", ".join(case.parties))}{eff}</p></header>
 {_key_figures(an, s)}
 {_summary_section(an, s)}</div>
-{"".join(sections)}
+{body}
 <footer>{disclaimer}<p>Produced with mergerlab {__version__}. Calibrated model output, not an estimate.</p></footer>
 </main></body></html>
 """
