@@ -12,7 +12,7 @@ from rich.text import Text
 
 from . import __version__
 from .case import Analysis, Case
-from .formatting import amount, pct, points
+from .formatting import amount, in_sentence, join_names, pct, points
 from .quick import QuickCase
 from .remedies import RemedyReport
 from .screens import Concentration, GuidelineResult
@@ -59,10 +59,6 @@ def _title(console: Console, title: str, detail: str = "") -> None:
 
 def _band(b: tuple[float, float, float]) -> str:
     return f"{100 * b[1]:.1f}% [{100 * b[0]:.1f}, {100 * b[2]:.1f}]"
-
-
-def _join(names: Sequence[str]) -> str:
-    return " and ".join(names) if len(names) <= 2 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def _header(console: Console, case: Case, meta: str) -> None:
@@ -137,7 +133,7 @@ def _answer(console: Console, an: Analysis, s: Summary) -> None:
     above = f"{pct(low, signed=False)} to above 100%" if low < 1 else "none, it would exceed 100%"
     forms = [r.label for r in s.rows if r.status == "ok"]
     basis = f" across {len(forms)} demand forms" if len(forms) > 1 else f" under {forms[0]} demand"
-    names = _join([an.case.market.labels[i] for i in an.simulation.parties])
+    names = join_names([an.case.market.labels[i] for i in an.simulation.parties])
     console.print(
         Text.assemble(
             f"Average price change of {names}: ",
@@ -420,8 +416,7 @@ def headline(r: SensitivityReport) -> str:
         top = r.rows[0]
         lo, hi = top.effects
         parts.append(
-            f"Largest driver: {top.label[0].lower() + top.label[1:]} under {top.form}, "
-            f"{pct(lo)} to {pct(hi)}"
+            f"Largest driver: {in_sentence(top.label)} under {top.form}, {pct(lo)} to {pct(hi)}"
         )
     if r.form_range is not None and len(r.base) > 1:
         (lo_form, lo_v), (hi_form, hi_v) = r.form_range
@@ -498,7 +493,7 @@ def _bar_style(rank: int) -> str:
 
 def render_sensitivity(console: Console, case: Case, r: SensitivityReport) -> None:
     """Tornado of the average price effect and the break-even cost savings."""
-    names = _join([case.market.labels[i] for i in r.parties])
+    names = join_names([case.market.labels[i] for i in r.parties])
     meta = f"average price change of {names}; one input moved at a time, the others at base values"
     if r.efficiency > 0:
         meta += f"; after the {r.efficiency:.1%} cost saving in the case file"
@@ -681,7 +676,7 @@ def render_remedies(console: Console, case: Case, r: RemedyReport) -> None:
         console.print(
             Text(
                 "The demand forms disagree on the best option: "
-                + "; ".join(f"{label} under {_join(f)}" for label, f in groups.items())
+                + "; ".join(f"{label} under {join_names(f)}" for label, f in groups.items())
                 + "."
             )
         )

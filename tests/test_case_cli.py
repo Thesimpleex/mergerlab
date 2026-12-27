@@ -6,6 +6,7 @@ from rich.console import Console
 
 from mergerlab.case import CaseError, analyze, load_case, parse_case
 from mergerlab.cli import main, render_analysis
+from mergerlab.quick import quick_case
 from mergerlab.report import render_report
 from mergerlab.summary import summarize
 
@@ -281,3 +282,13 @@ def test_pcaids_anchor_is_reported_not_silently_defaulted():
     out = analyze(parse_case(data), draws=0).simulation.outcomes[0]
     assert out.ok and out.calibration is not None
     assert any(note.startswith("anchored on A") for note in out.calibration.notes)
+
+
+def test_memo_of_a_quick_case_names_firms_and_forms_correctly():
+    q = quick_case([25, 20, 15, 12, 8], [1, 2, 3], 35, names=["A", "B", "C", "D", "E"])
+    html = render_report(analyze(q.case, draws=0))
+    assert "A, B and C" in html and "A and B and C" not in html
+    assert "to PCAIDS" in html and "pcaids" not in html
+    assert "border-left" not in html
+    assert 'id="sensitivity-block"' in html and "Break-even efficiency" in html
+    assert "$0" not in html  # no revenue: amounts are shares of sales, not zero dollars

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import __version__
 from .case import Analysis, Case
-from .formatting import amount, money, pct, points
+from .formatting import amount, in_sentence, join_names, money, pct, points
 from .sensitivity import SensitivityReport, SensitivityRow, case_sensitivity
 from .summary import ModelRow, Summary, summarize
 from .terminal import IMPOSSIBLE, end_notes, input_value, nice_ticks
@@ -88,7 +88,7 @@ footer p { max-width:none; margin:0 0 4px; }
   h2 { break-after:avoid; } }
 @media (max-width: 760px) { main { padding:40px 22px 56px; } h1 { font-size:34px; }
   .keyfigs { grid-template-columns:1fr 1fr !important; }
-  .kf .v { font-size:27px; } h2 { font-size:22px; }
+  .kf .v { font-size:25px; } h2 { font-size:22px; }
   .exh .chart.wide { display:none; } .exh .chart.narrow { display:block; }
   .scroll table { min-width:560px; } .scroll table.wrap { min-width:0; }
   table.wrap thead { display:none; } table.wrap, table.wrap tbody { display:block; }
@@ -167,10 +167,6 @@ _WORDS = {
 def _count(n: int) -> str:
     """Small counts as words in running text."""
     return _WORDS.get(n, str(n))
-
-
-def _join(names: Sequence[str]) -> str:
-    return " and ".join(names) if len(names) <= 2 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 class _Canvas:
@@ -330,7 +326,7 @@ def _tornado_chart(r: SensitivityReport, axis: str) -> str:
         entries.append((row.label, f"{rng}, {row.form}", lo, hi, row.base_change, *ends(row)))
     if r.form_range is not None and len(r.base) > 1:
         (lo_form, lo_v), (hi_form, hi_v) = r.form_range
-        what = f"{lo_form} to {hi_form.lower()}"
+        what = f"{lo_form} to {in_sentence(hi_form)}"
         entries.append(
             (
                 "Choice of demand form",
@@ -523,7 +519,7 @@ def _price_exhibit(an: Analysis, s: Summary) -> str:
     if not ok or not s.point_range:
         return ""
     ranked = sorted(ok, key=lambda r: -_avg(r))
-    names = " and ".join(case.market.labels[i] for i in sim.parties)
+    names = join_names([case.market.labels[i] for i in sim.parties])
     chart = _forms_chart(
         [(r.label, _avg(r), r.band) for r in ranked],
         s.ensemble_band,
@@ -619,7 +615,7 @@ def _synergy_exhibit(an: Analysis, s: Summary) -> str:
         return ""
     ranked = sorted(ok, key=lambda r: -_avg(r))
     top = max(ranked, key=lambda r: r.cmcr_average or 0.0)
-    names = " and ".join(case.market.labels[i] for i in sim.parties)
+    names = join_names([case.market.labels[i] for i in sim.parties])
     chart = _forms_chart(
         [(r.label, r.cmcr_average or 0.0, r.cmcr_band) for r in ranked],
         s.ensemble_cmcr_band,
@@ -684,12 +680,12 @@ def _sensitivity_exhibit(an: Analysis, r: SensitivityReport) -> str:
     case = an.case
     if not r.rows:
         return ""
-    names = _join([case.market.labels[i] for i in r.parties])
+    names = join_names([case.market.labels[i] for i in r.parties])
     top = r.rows[0]
     lo, hi = top.effects
-    form = top.form if top.form.isupper() else top.form.lower()
+    form = in_sentence(top.form)
     title = (
-        f"The {top.label[0].lower() + top.label[1:]} matters most: under {form} demand the price effect "
+        f"The {in_sentence(top.label)} matters most: under {form} demand the price effect "
         f"runs from {pct(lo, signed=False)} to {pct(hi, signed=False)}"
     )
     if r.form_range is not None and len(r.base) > 1:
@@ -755,7 +751,8 @@ def _breakeven_section(an: Analysis, r: SensitivityReport) -> str:
         "saving is the same percentage for each merging product.</p>"
         '<table class="fit"><thead><tr><th>Demand form</th>'
         "<th class='n'>Without saving</th><th class='n'>Break-even saving</th>"
-        f"<th class='n'>{escape(_unit(case))}</th><th class='n'>CMCR (average)</th>"
+        f"<th class='n'>{escape(_unit(case)) if case.market.revenue is not None else '% of sales'}"
+        "</th><th class='n'>CMCR (average)</th>"
         "<th class='n'>Prices at break-even</th></tr></thead>"
         f"<tbody>{''.join(body)}</tbody></table></section>"
     )
@@ -809,7 +806,7 @@ def _hm_section(an: Analysis, s: Summary) -> str:
             f"<td class='n'>{hm.actual_loss:.1%} vs {hm.critical_loss:.1%}</td></tr>"
         )
     passes = sum(1 for r in rows if r.hm and r.hm.passes)
-    market = _join([case.market.labels[i] for i in case.hm_products])
+    market = join_names([case.market.labels[i] for i in case.hm_products])
     if passes == len(rows):
         head = f"Every demand form supports {market} as a relevant market"
     elif passes == 0:

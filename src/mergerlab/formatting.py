@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 _SYMBOLS = {"USD": "$", "EUR": "€", "GBP": "£", "CHF": "CHF "}
 _SUFFIX = {"million": "m", "billion": "bn", "thousand": "k", "": ""}
 
@@ -35,3 +37,13 @@ def amount(
 def points(x: float) -> str:
     """HHI points with thousands separator."""
     return f"{x:,.0f}"
+
+
+def join_names(names: Sequence[str]) -> str:
+    """``A``, ``A and B`` or ``A, B and C``."""
+    return " and ".join(names) if len(names) <= 2 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def in_sentence(label: str) -> str:
+    """A label inside a sentence: lower case unless it is an acronym such as PCAIDS."""
+    return label if label.isupper() else label[:1].lower() + label[1:]

@@ -13,6 +13,7 @@ import matplotlib.pyplot as plt
 from matplotlib.patheffects import withStroke
 
 from mergerlab import case_sensitivity, load_case
+from mergerlab.formatting import in_sentence
 from mergerlab.jsonout import sensitivity_document
 from mergerlab.viz import exhibit, save_figure
 
@@ -56,7 +57,7 @@ def _entries(res: dict[str, Any]) -> list[dict[str, Any]]:
     out.append(
         {
             "label": "Choice of demand form",
-            "detail": f"{base[0]['label']} to {base[-1]['label'].lower()}",
+            "detail": f"{base[0]['label']} to {in_sentence(base[-1]['label'])}",
             "ends": [(100 * f["average_price_change"], "") for f in (base[0], base[-1])],
             "base": None,
         }
