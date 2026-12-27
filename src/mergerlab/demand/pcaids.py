@@ -8,9 +8,7 @@ from ..errors import CalibrationError
 from ..market import Market
 from ..supply import recover_costs
 from ..units import FloatArray, ShareBasis
-from .base import Calibration, Demand
-
-_GL_NODES, _GL_WEIGHTS = np.polynomial.legendre.leggauss(24)
+from .base import Calibration, Demand, price_index_harm
 
 
 class PCAIDS(Demand):
@@ -28,6 +26,10 @@ class PCAIDS(Demand):
 
     and ``q_i = Y_g w_i / p_i``. Elasticities are
     ``e_ij = B_ij / w_i + (eps_m + 1) w_j - delta_ij``.
+
+    ``w_ref`` sums to less than one if the market has other sellers whose products are not
+    modelled: they take part in the substitution at fixed prices, and ``expenditure`` is the
+    spending on the whole market, theirs included.
     """
 
     name = "PCAIDS"
@@ -55,9 +57,12 @@ class PCAIDS(Demand):
         return self.w_ref + self.slopes @ x
 
     def group_expenditure(self, p: FloatArray) -> float:
+        return self.expenditure * np.exp((self.market_elasticity + 1.0) * self.log_index(p))
+
+    def log_index(self, p: FloatArray) -> float:
+        """Logarithm of the Divisia price index of the market, zero at the reference prices."""
         x = np.log(p / self.ref_prices)
-        index = self.w_ref @ x + 0.5 * x @ (self.slopes @ x)
-        return self.expenditure * np.exp((self.market_elasticity + 1.0) * index)
+        return self.w_ref @ x + 0.5 * x @ (self.slopes @ x)  # type: ignore[no-any-return]
 
     def quantities(self, p: FloatArray) -> FloatArray:
         return self.group_expenditure(p) * self.revenue_shares(p) / p
@@ -79,17 +84,18 @@ class PCAIDS(Demand):
         return bool(np.all(np.isfinite(w)) and np.all(w > 0))
 
     def consumer_surplus(self, p: FloatArray) -> float:
-        """Marshallian surplus ``-integral q . dp`` along the straight path from ``p_ref``.
+        """Surplus ``-integral q . dp`` from the reference prices, in closed form.
 
-        With ``eps_m = -1`` the integrand is a gradient and the value equals minus group
-        expenditure times the change in the log price index.
+        Demand is the gradient of a function of the Divisia index ``P``, so the integral does
+        not depend on the path: ``-Y_ref (P^(1 + eps_m) - 1) / (1 + eps_m)``, and
+        ``-Y_ref ln P`` at ``eps_m = -1``. It is the exact compensating variation if spending on
+        the market does not depend on income. AIDS with a unit income elasticity, as Epstein and
+        Rubinfeld state it, differs by an income effect of the order of the harm relative to
+        income.
         """
-        delta = p - self.ref_prices
-        total = 0.0
-        for t, w in zip(0.5 * (_GL_NODES + 1.0), 0.5 * _GL_WEIGHTS, strict=True):
-            pt = self.ref_prices + t * delta
-            total += w * float(self.quantities(pt) @ delta)
-        return -total
+        return -self.expenditure * price_index_harm(
+            float(self.log_index(p)), 1.0 + self.market_elasticity
+        )
 
 
 def calibrate_pcaids(
@@ -98,13 +104,14 @@ def calibrate_pcaids(
     market_elasticity: float = -1.0,
     known_index: int = 0,
 ) -> Calibration:
-    """PCAIDS from within-market revenue shares, the market elasticity and one own elasticity.
+    """PCAIDS from revenue shares of the market, its elasticity and one own-price elasticity.
 
     The own-price elasticity ``e`` of product ``known_index`` fixes the slope
     ``B_ii = w_i (e + 1 - w_i (eps_m + 1))``; all other slopes follow from proportional
     diversion. Margins are implied by the elasticities (and need not be supplied). If the
     market carries margins they are reported against the implied ones as residuals but
-    are not used.
+    are not used. Other sellers keep their share of the market: diversion to them is
+    proportional to it, and their prices stay fixed.
     """
     market.shares.require(ShareBasis.REVENUE, False, "PCAIDS")
     w = market.shares.values
@@ -118,15 +125,16 @@ def calibrate_pcaids(
     if not market_elasticity < 0.0:
         raise ValueError("market_elasticity must be negative")
     wi = w[known_index]
-    b_known = wi * (own_elasticity + 1.0 - wi * (market_elasticity + 1.0))
-    if not b_known < 0:
+    if not own_elasticity < market_elasticity:
+        name = market.labels[known_index]
         raise CalibrationError(
-            "the own-price elasticity is not compatible with the market elasticity and "
-            "share (the implied own share slope is non-negative)"
+            f"the own-price elasticity of {name}, {own_elasticity:.3g}, is not stronger than the "
+            f"market elasticity, {market_elasticity:.3g}: the products of the market would not be "
+            "substitutes"
         )
-    k = -b_known / (wi * (1.0 - wi))
+    k = -(own_elasticity + 1.0 - wi * (market_elasticity + 1.0)) / (1.0 - wi)
     slopes = -k * (np.diag(w) - np.outer(w, w))
-    expenditure = market.inside_revenue
+    expenditure = market.inside_revenue / float(w.sum())
     demand = PCAIDS(w, slopes, market_elasticity, expenditure, p)
     costs = recover_costs(demand, p, omega)
     fitted = (p - costs) / p

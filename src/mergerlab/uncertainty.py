@@ -20,7 +20,7 @@ import numpy as np
 from .errors import CalibrationError, EquilibriumNotFound
 from .market import Market
 from .metrics import cmcr_from_demand
-from .simulate import ModelSpec, calibrate
+from .simulate import ModelSpec, calibrate, with_implied_outside
 from .supply import DEFAULT_GATE, solve_bertrand
 from .units import Diversion, FloatArray, Margins, Ownership, ShareBasis
 
@@ -38,7 +38,8 @@ class Priors:
     ``sigma_range``
         Uniform range for the nesting parameter of nested-logit specifications.
     ``market_elasticity_range``
-        Uniform range for the market elasticity of PCAIDS specifications.
+        Uniform range for the market elasticity: that of every demand form if the market
+        states one, otherwise that of PCAIDS specifications.
     ``outside_share_range``
         Uniform range for the share of the outside good (same basis as the market's shares);
         the inside shares are rescaled. PCAIDS, which uses within-market shares, is unaffected.
@@ -175,11 +176,11 @@ def weighted_quantile(
 
 
 def default_diversion(market: Market) -> FloatArray:
-    """Share-proportional quantity diversions: quantity shares, outside good included."""
-    if market.shares.has_outside:
-        s = market.as_basis(ShareBasis.QUANTITY).shares.values
-    else:
-        s = market.quantity_shares_within()
+    """Share-proportional quantity diversions: quantity shares, outside good included.
+
+    With a market elasticity the outside share is the one it implies.
+    """
+    s = with_implied_outside(market).as_basis(ShareBasis.QUANTITY).shares.values
     d = s[None, :] / (1.0 - s[:, None])
     np.fill_diagonal(d, 0.0)
     return d
@@ -214,7 +215,7 @@ def run_monte_carlo(
     """Monte Carlo over margins, diversions and demand parameters for each demand form.
 
     Pass either ``seed`` or an explicit ``rng``. For every draw all models see the same
-    perturbed margins, so differences between models in a draw reflect the demand form.
+    perturbed margins and, if the market states a market elasticity, the same draw of it.
     """
     priors = priors or Priors()
     if draws < 1:
@@ -262,12 +263,14 @@ def run_monte_carlo(
         if priors.outside_share_range is not None:
             outside_draws[d] = float(gen.uniform(*priors.outside_share_range))
             draw_market = draw_market.with_outside_share(outside_draws[d])
+        if eps_m is not None and market.market_elasticity is not None:
+            draw_market = replace(draw_market, market_elasticity=eps_m)
         div = None
         if priors.diversion_concentration is not None and uses_diversion:
             try:
                 div = _draw_diversion(draw_market, priors.diversion_concentration, gen)
             except ValueError:
-                div = None  # shares cannot be put on a quantity basis: linear fails calibration
+                div = None  # no quantity or outside shares: linear fails calibration as well
         for spec in specs:
             changes: dict[str, Any] = {}
             if spec.kind == "nested_logit" and sigma is not None:

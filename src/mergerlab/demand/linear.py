@@ -38,6 +38,14 @@ class Linear(Demand):
     def jacobian(self, p: FloatArray) -> FloatArray:
         return self.slopes
 
+    def withdrawn_products(self, costs: FloatArray, omega: FloatArray) -> tuple[int, ...]:
+        markup = omega * self.slopes.T
+        try:
+            p = np.linalg.solve(self.slopes + markup, markup @ costs - self.intercept)
+        except np.linalg.LinAlgError:
+            return ()
+        return tuple(int(i) for i in np.flatnonzero(self.quantities(p) <= 0))
+
     def consumer_surplus(self, p: FloatArray) -> float:
         delta = p - self.ref_prices
         q_ref = self.intercept + self.slopes @ self.ref_prices

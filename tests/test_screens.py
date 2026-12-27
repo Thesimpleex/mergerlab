@@ -2,12 +2,14 @@ import numpy as np
 import pytest
 
 from mergerlab.screens import (
+    ALL_RULESETS,
     Concentration,
     concentration,
     delta_hhi_pair,
     hhi,
     screen,
     screen_eu2004,
+    screen_eu2026,
     screen_us2010,
     screen_us2023,
 )
@@ -132,8 +134,10 @@ def test_eu2004_hhi_and_delta_boundaries(post, delta, expected):
 
 def test_screen_runs_all_rulesets_and_rejects_unknown():
     res = screen(conc(1700, 150))
-    assert [r.ruleset for r in res] == ["us2023", "us2010", "eu2004"]
-    assert all(r.citation for r in res)
+    assert [r.ruleset for r in res] == ["us2023", "us2010", "eu2026"]
+    everything = screen(conc(1700, 150), ALL_RULESETS)
+    assert [r.ruleset for r in everything] == ["us2023", "us2010", "eu2026", "eu2004"]
+    assert all(r.citation and r.reference for r in everything)
     with pytest.raises(ValueError, match="unknown rule set"):
         screen(conc(1700, 150), ("us1992",))
 
@@ -150,3 +154,87 @@ def test_hhi_input_validation():
         hhi([0.7, 0.5])
     with pytest.raises(ValueError, match="fractions"):
         delta_hhi_pair(0.7, 0.5)
+
+
+@pytest.mark.parametrize(
+    ("post", "delta", "share", "expected"),
+    [
+        (3000, 800, 0.2499, "unlikely_concerns"),  # point a: below 25%
+        (3000, 800, 0.25, "no_indicator"),
+        (3000, 149, 0.4999, "unlikely_concerns"),  # point b: below 50% and delta below 150
+        (3000, 150, 0.4999, "no_indicator"),
+        (3000, 149, 0.50, "possible_dominance"),  # paragraph 116
+        (999, 300, 0.26, "unlikely_concerns"),  # point c: HHI below 1,000
+        (1000, 300, 0.26, "no_indicator"),
+        (1000, 249, 0.26, "unlikely_concerns"),  # point d: 1,000 to 2,000, delta below 250
+        (2000, 249, 0.26, "unlikely_concerns"),
+        (2000, 250, 0.26, "no_indicator"),
+        (2001, 249, 0.26, "no_indicator"),
+    ],
+)
+def test_eu2026_boundaries(post, delta, share, expected):
+    res = screen_eu2026(conc(post - delta, delta, share=share))
+    assert res.status == expected
+    assert "presumption of harm" in res.summary or expected == "unlikely_concerns"
+
+
+def test_eu2026_names_high_shares_and_highly_concentrated_markets():
+    assert "paragraph 131" not in screen_eu2026(conc(1700, 300, share=0.35)).summary
+    assert "highly concentrated" in screen_eu2026(conc(1701, 300, share=0.35)).summary
+    assert "high combined share (40.0%)" in screen_eu2026(conc(1701, 300, share=0.40)).summary
+
+
+def exact_status(shares, merged):
+    """Readings from integer percent shares in integer arithmetic."""
+    a, b = (shares[i] for i in merged)
+    delta = 2 * a * b
+    post = sum(x * x for x in shares) + delta
+    s = a + b
+    us2023 = "presumed_harmful" if delta > 100 and (post > 1800 or s > 30) else "no_presumption"
+    if delta < 100 or post < 1500 or (post <= 2500 and delta == 100):
+        us2010 = "unlikely_concerns"
+    elif post > 2500 and delta > 200:
+        us2010 = "presumed_harmful"
+    else:
+        us2010 = "warrants_scrutiny"
+    band = post < 1000 or (post <= 2000 and delta < 250)
+    if s >= 50:
+        eu2026 = eu2004 = "possible_dominance"
+    else:
+        eu2026 = "unlikely_concerns" if s < 25 or delta < 150 or band else "no_indicator"
+        eu2004 = "unlikely_concerns" if s <= 25 or band else "warrants_scrutiny"
+        if post > 2000 and delta < 150:
+            eu2004 = "unlikely_concerns"
+    return {"us2023": us2023, "us2010": us2010, "eu2026": eu2026, "eu2004": eu2004}
+
+
+def test_readings_at_integer_percentages_are_free_of_binary_rounding():
+    """Every pair of integer shares, in several markets, with and without other sellers."""
+    checked = 0
+    for a in range(1, 60):
+        for b in range(1, a + 1):
+            for rest in ([20, 10], [30], [10, 10, 5], [25, 15], [12, 8, 5, 5], [1]):
+                shares = [a, b, *rest]
+                total = sum(shares)
+                if total > 100:
+                    continue
+                owners = [f"F{i}" for i in range(len(shares))]
+                pre = Ownership.from_owners(owners)
+                others = (100 - total) / 100 if total < 100 else None
+                s = Shares.within([x / 100 for x in shares], "revenue", others)
+                c = concentration(s, pre, pre.merged(owners[:2]))
+                found = {r.ruleset: r.status for r in screen(c, ALL_RULESETS)}
+                assert found == exact_status(shares, (0, 1)), shares
+                checked += 1
+    assert checked > 5000
+
+
+def test_other_sellers_count_in_the_market_and_the_outside_good_only_on_request():
+    owners = Ownership.from_owners(["A", "B", "C"])
+    post = owners.merged(["A", "B"])
+    s = Shares.total([0.30, 0.20, 0.20], "revenue", outside=0.20, others=0.10)
+    inside = concentration(s, owners, post, outside="exclude")
+    assert inside.merged_share == pytest.approx(0.625)
+    assert inside.hhi_pre == pytest.approx(37.5**2 + 25**2 + 25**2)
+    everything = concentration(s, owners, post)
+    assert everything.merged_share == pytest.approx(0.5)

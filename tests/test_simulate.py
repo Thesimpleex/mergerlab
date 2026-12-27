@@ -36,7 +36,7 @@ def test_simulate_merger_runs_all_forms_and_reports_screens():
     assert [o.status for o in res.outcomes] == ["ok"] * 5
     assert res.parties == (1, 2)
     assert res.concentration.delta_hhi == pytest.approx(2e4 * 0.174 * 0.154)
-    assert {s.ruleset for s in res.screens} == {"us2023", "us2010", "eu2004"}
+    assert {s.ruleset for s in res.screens} == {"us2023", "us2010", "eu2026"}
     for o in res.outcomes:
         assert o.residual is not None and o.residual < 1e-10
         assert np.all(o.price_change[1:] > 0)
@@ -95,7 +95,7 @@ def test_calibrate_explains_missing_outside_good():
         Margins.lerner([0.3, np.nan, np.nan]),
         list("ABC"),
     )
-    with pytest.raises(ValueError, match="needs an outside good"):
+    with pytest.raises(ValueError, match="outside_share or market_elasticity"):
         calibrate(ModelSpec("logit"), mk)
     alm = Market.build(
         P3,
@@ -124,7 +124,7 @@ def test_no_change_in_ownership_is_rejected():
 
 
 def test_model_spec_validation():
-    with pytest.raises(ValueError, match="unknown demand model"):
+    with pytest.raises(ValueError, match="unknown demand form"):
         ModelSpec("translog")
     with pytest.raises(ValueError, match="needs nests and sigma"):
         ModelSpec("nested_logit")

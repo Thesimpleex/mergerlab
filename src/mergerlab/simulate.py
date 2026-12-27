@@ -15,18 +15,21 @@ from .demand import (
     calibrate_logit_alm,
     calibrate_nested_logit,
     calibrate_pcaids,
+    calibrate_two_level_ces,
+    implied_outside_share,
 )
 from .errors import CalibrationError, EquilibriumNotFound
 from .market import Market
 from .metrics import (
     CMCR,
+    aggregate_elasticity,
     cmcr_from_demand,
     compensating_variation,
     first_order_price_effects,
     guppi,
     producer_surplus,
 )
-from .screens import Concentration, GuidelineResult, concentration, screen
+from .screens import RULESETS, Concentration, GuidelineResult, concentration, screen
 from .supply import DEFAULT_GATE, solve_bertrand
 from .units import Diversion, FloatArray, Margins, Ownership, ShareBasis
 
@@ -47,9 +50,9 @@ class ModelSpec:
 
     ``nested_logit`` needs ``nests`` (one label per product) and ``sigma``. ``pcaids`` takes
     ``own_elasticity`` of the anchor product ``known_index`` (default: ``-1 / margin`` of that
-    product, valid when it is a single-product firm) and ``market_elasticity``; the anchor is
-    reported in the calibration notes. ``linear`` accepts a
-    quantity ``diversion`` (default: proportional to shares) and, as an explicit opt-in,
+    product, valid when it is a single-product firm) and ``market_elasticity``, which counts
+    unless the market states one; the anchor is reported in the calibration notes. ``linear``
+    accepts a quantity ``diversion`` (default: proportional to shares) and, as an explicit opt-in,
     ``fill_margins_from="logit"`` to take margins that are not supplied from a logit
     calibration (the linear system needs a margin for every product).
     """
@@ -65,7 +68,7 @@ class ModelSpec:
 
     def __post_init__(self) -> None:
         if self.kind not in MODEL_KINDS:
-            raise ValueError(f"unknown demand model {self.kind!r}; choose from {MODEL_KINDS}")
+            raise ValueError(f"unknown demand form {self.kind!r}; choose from {MODEL_KINDS}")
         if self.kind == "nested_logit" and (self.nests is None or self.sigma is None):
             raise ValueError("nested_logit needs nests and sigma")
 
@@ -80,6 +83,12 @@ def calibrate(spec: ModelSpec, market: Market) -> Calibration:
     The conversions are the ones each system's definition requires: logit systems use
     quantity shares, CES and PCAIDS revenue shares; shares with an outside good are
     converted with ``market.outside_price``.
+
+    How customers can leave the listed products is pinned down in one of two ways. With a
+    known outside share, logit, nested logit, CES and linear demand are calibrated to it and
+    their market elasticities differ. With ``market.market_elasticity`` every form is
+    calibrated to that elasticity: logit, nested logit and linear demand through the outside
+    share it implies, CES and PCAIDS directly.
     """
     try:
         return _calibrate(spec, market)
@@ -94,32 +103,67 @@ def calibrate(spec: ModelSpec, market: Market) -> Calibration:
         ) from exc
 
 
+def with_implied_outside(market: Market, spec: ModelSpec | None = None) -> Market:
+    """``market`` with the outside share that its market elasticity implies.
+
+    The share is that of a logit calibrated to the margins, or of a nested logit if ``spec``
+    is one. A market without a market elasticity is returned unchanged.
+    """
+    if market.market_elasticity is None:
+        return market
+    if spec is not None and spec.kind == "nested_logit" and spec.sigma is not None:
+        outside = implied_outside_share(market, spec.nests, spec.sigma)
+    else:
+        outside = implied_outside_share(market)
+    return market.as_basis(ShareBasis.QUANTITY).with_outside_share(outside)
+
+
 def _calibrate(spec: ModelSpec, market: Market) -> Calibration:
-    kind = spec.kind
-    if kind in ("logit", "nested_logit", "ces") and not market.shares.has_outside:
+    kind, shares, anchor_elasticity = spec.kind, market.shares, market.market_elasticity
+    can_leave = shares.has_outside or shares.others is not None or anchor_elasticity is not None
+    if kind in ("logit", "nested_logit", "ces") and not can_leave:
         raise ValueError(
-            f"{MODEL_LABELS[kind]} needs an outside good with a known share; set "
-            "outside_share in [market] (or use logit_alm to calibrate it from two margins)"
+            f"{MODEL_LABELS[kind]} needs to know how many customers leave the market; set "
+            "outside_share or market_elasticity in [market] (or use logit_alm, which takes the "
+            "outside share from two margins)"
         )
-    if kind == "logit":
-        return calibrate_logit(market.as_basis(ShareBasis.QUANTITY))
     if kind == "logit_alm":
         return calibrate_logit_alm(market.within().as_basis(ShareBasis.QUANTITY))
-    if kind == "nested_logit":
-        if spec.nests is None or spec.sigma is None:
-            raise ValueError("nested_logit needs nests and sigma")
-        return calibrate_nested_logit(market.as_basis(ShareBasis.QUANTITY), spec.nests, spec.sigma)
     if kind == "ces":
-        return calibrate_ces(market.as_basis(ShareBasis.REVENUE))
+        if anchor_elasticity is not None:
+            return calibrate_two_level_ces(market.as_basis(ShareBasis.REVENUE), anchor_elasticity)
+        return calibrate_ces(market.as_basis(ShareBasis.REVENUE).with_one_alternative())
+    if kind in ("logit", "nested_logit"):
+        full = with_implied_outside(market, spec)
+        base = full.as_basis(ShareBasis.QUANTITY).with_one_alternative()
+        if kind == "logit":
+            cal = calibrate_logit(base)
+        elif spec.nests is not None and spec.sigma is not None:
+            cal = calibrate_nested_logit(base, spec.nests, spec.sigma)
+        else:
+            raise ValueError("nested_logit needs nests and sigma")
+        if anchor_elasticity is None:
+            return cal
+        derived = float(full.shares.outside)  # type: ignore[arg-type]
+        return replace(
+            cal,
+            parameters={**cal.parameters, "outside_good_share": derived},
+            notes=(
+                f"outside good of {derived:.1%} of all units, derived from the market "
+                f"elasticity {anchor_elasticity:g}",
+            ),
+        )
     if kind == "linear":
-        m = market.as_basis(ShareBasis.QUANTITY) if market.shares.has_outside else market
+        m = with_implied_outside(market)
+        if m.shares.has_outside or m.shares.others is not None:
+            m = m.as_basis(ShareBasis.QUANTITY).with_one_alternative()
         notes: tuple[str, ...] = ()
         if spec.fill_margins_from is not None and not np.all(np.isfinite(m.lerner)):
             if spec.fill_margins_from != "logit":
                 raise ValueError("fill_margins_from must be 'logit' or None")
-            base = calibrate(ModelSpec("logit"), market)
+            logit = calibrate(ModelSpec("logit"), market)
             missing = ~np.isfinite(m.lerner)
-            filled = np.where(missing, base.fitted_margins, m.lerner)
+            filled = np.where(missing, logit.fitted_margins, m.lerner)
             m = replace(m, margins=Margins.lerner(filled))
             names = ", ".join(market.labels[i] for i in np.flatnonzero(missing))
             notes = (f"margins of {names} taken from the logit calibration",)
@@ -140,12 +184,13 @@ def _calibrate(spec: ModelSpec, market: Market) -> Calibration:
             )
         own = -1.0 / float(margin)
         basis = f"-1 divided by its Lerner margin of {float(margin):.1%}"
+    of_market = spec.market_elasticity if anchor_elasticity is None else anchor_elasticity
     cal = calibrate_pcaids(
-        market.within().as_basis(ShareBasis.REVENUE), own, spec.market_elasticity, spec.known_index
+        market.within().as_basis(ShareBasis.REVENUE), own, of_market, spec.known_index
     )
     anchor = (
         f"anchored on {market.labels[spec.known_index]}, own-price elasticity {own:.3g} "
-        f"({basis}), market elasticity {spec.market_elasticity:g}"
+        f"({basis}), market elasticity {of_market:g}"
     )
     notes = (*cal.notes, anchor, "the other slopes follow from proportional diversion")
     return replace(cal, market=market, notes=notes)
@@ -171,10 +216,24 @@ class ModelOutcome:
     required_synergy_total: float | None = None
     residual: float | None = None
     method: str | None = None
+    implied_market_elasticity: float | None = None
 
     @property
     def ok(self) -> bool:
         return self.status == "ok"
+
+
+def failure(exc: EquilibriumNotFound, market: Market) -> tuple[str, str]:
+    """Status and message of an equilibrium that was not found, with product names."""
+    withdrawn = exc.diagnostics.get("withdrawn")
+    if not isinstance(withdrawn, tuple):
+        return "solver_failed", str(exc)
+    names = ", ".join(market.labels[i] for i in withdrawn)
+    return (
+        "corner_solution",
+        f"{names} would be withdrawn from sale: with every product on sale the first-order "
+        "conditions hold only at negative sales. Prices after a withdrawal are not computed",
+    )
 
 
 @dataclass(frozen=True)
@@ -213,16 +272,17 @@ def simulate_one(
 ) -> ModelOutcome:
     """Calibrate one demand system, solve the post-merger equilibrium and compute metrics.
 
-    Calibration, solver-gate and metric failures are returned as outcomes with ``status``
-    ``"calibration_failed"``, ``"solver_failed"`` or ``"metrics_failed"`` and a message;
-    they are never silently dropped. A ``"metrics_failed"`` outcome still carries the
-    solved prices.
+    Failures are returned as outcomes with a ``status`` and a message, never silently dropped:
+    ``"calibration_failed"``, ``"solver_failed"`` (no prices below the solver gate),
+    ``"corner_solution"`` (a product would be withdrawn from sale) or ``"metrics_failed"``,
+    which still carries the solved prices.
     """
     try:
         cal = calibrate(spec, market)
     except (CalibrationError, ValueError) as exc:
         return ModelOutcome(spec, "calibration_failed", str(exc))
     demand, p0, c0 = cal.demand, market.prices, cal.costs
+    of_market = aggregate_elasticity(demand, p0)
     changed = market.ownership.merging_products(post)
     eff = np.zeros(p0.size)
     eff[changed] = np.broadcast_to(np.asarray(efficiency, dtype=float), p0.shape)[changed]
@@ -230,7 +290,10 @@ def simulate_one(
     try:
         eq = solve_bertrand(demand, c1, post, p0, tol=tol)
     except EquilibriumNotFound as exc:
-        return ModelOutcome(spec, "solver_failed", str(exc), calibration=cal)
+        status, message = failure(exc, market)
+        return ModelOutcome(
+            spec, status, message, calibration=cal, implied_market_elasticity=of_market
+        )
     try:
         q0 = demand.quantities(p0)
         cm = cmcr_from_demand(demand, p0, c0, post)
@@ -253,6 +316,7 @@ def simulate_one(
             quantity_change=eq.quantities / demand.quantities(p0) - 1.0,
             residual=eq.residual,
             method=eq.method,
+            implied_market_elasticity=of_market,
         )
     return ModelOutcome(
         spec,
@@ -271,6 +335,7 @@ def simulate_one(
         float(np.sum(cm.level[changed] * q0[changed])),
         eq.residual,
         eq.method,
+        of_market,
     )
 
 
@@ -279,7 +344,7 @@ def simulate_merger(
     post: Ownership,
     models: Sequence[ModelSpec],
     efficiency: float | FloatArray = 0.0,
-    rulesets: tuple[str, ...] = ("us2023", "us2010", "eu2004"),
+    rulesets: tuple[str, ...] = RULESETS,
     outside: str = "atomistic",
     tol: float = DEFAULT_GATE,
 ) -> SimulationResult:
@@ -287,8 +352,10 @@ def simulate_merger(
 
     ``efficiency`` is the proportional marginal-cost saving on the merging firms' products
     (a scalar or one value per product). Each demand system is calibrated to the same
-    prices, shares and margins; differences in the predicted price effect are due to the
-    demand form alone.
+    prices, shares and margins. With ``market.market_elasticity`` they share the market
+    elasticity as well, so that differences in the predicted price effect are due to the demand
+    form. With a known outside share each form implies its own market elasticity
+    (``implied_market_elasticity`` of the outcome), which is a second source of differences.
     """
     if market.ownership.n_products != post.n_products:
         raise ValueError("post-merger ownership must cover the same products")

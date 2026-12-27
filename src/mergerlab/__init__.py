@@ -11,14 +11,17 @@ from .demand import (
     Linear,
     Logit,
     NestedLogit,
+    TwoLevelCES,
     calibrate_ces,
     calibrate_linear,
     calibrate_logit,
     calibrate_logit_alm,
     calibrate_nested_logit,
     calibrate_pcaids,
+    calibrate_two_level_ces,
+    implied_outside_share,
 )
-from .errors import CalibrationError, EquilibriumNotFound
+from .errors import CalibrationError, EquilibriumNotFound, InputError
 from .koh import (
     HarmComparison,
     KohDecomposition,
@@ -30,6 +33,7 @@ from .koh import (
 from .market import Market
 from .metrics import (
     CMCR,
+    aggregate_elasticity,
     cmcr_from_demand,
     cmcr_from_diversion,
     cmcr_two_product,
@@ -64,6 +68,7 @@ from .screens import (
     hhi,
     screen,
     screen_eu2004,
+    screen_eu2026,
     screen_us2010,
     screen_us2023,
 )
@@ -100,6 +105,7 @@ __all__ = [
     "Equilibrium",
     "EquilibriumNotFound",
     "HarmComparison",
+    "InputError",
     "KohDecomposition",
     "Linear",
     "Logit",
@@ -120,7 +126,9 @@ __all__ = [
     "ShareBasis",
     "Shares",
     "SimulationResult",
+    "TwoLevelCES",
     "__version__",
+    "aggregate_elasticity",
     "analyze",
     "breakeven_efficiency",
     "calibrate_ces",
@@ -129,6 +137,7 @@ __all__ = [
     "calibrate_logit_alm",
     "calibrate_nested_logit",
     "calibrate_pcaids",
+    "calibrate_two_level_ces",
     "case_sensitivity",
     "cmcr_from_demand",
     "cmcr_from_diversion",
@@ -149,6 +158,7 @@ __all__ = [
     "harm_comparison",
     "hhi",
     "hypothetical_monopolist_test",
+    "implied_outside_share",
     "koh_decomposition",
     "koh_rho1",
     "load_case",
@@ -161,6 +171,7 @@ __all__ = [
     "run_monte_carlo",
     "screen",
     "screen_eu2004",
+    "screen_eu2026",
     "screen_us2010",
     "screen_us2023",
     "sensitivity_analysis",

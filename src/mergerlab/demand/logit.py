@@ -117,7 +117,7 @@ def calibrate_logit_alm(
     """Logit with unknown outside share, calibrated from two or more margins ("ALM").
 
     The inside quantity shares ``s~`` are known and the outside share ``s0`` is a
-    parameter: shares of the total market are ``(1 - s0) s~``. The multi-product markup
+    parameter: shares of the total are ``(1 - s0) s~``. The multi-product markup
     condition then identifies ``(alpha, s0)`` from margins that vary with firm share.
     With exactly two distinguishable margins the fit is exact; with more it is least
     squares on Lerner margins.
@@ -133,6 +133,7 @@ def calibrate_logit_alm(
 
     market.shares.require(ShareBasis.QUANTITY, False, "logit ALM")
     s_in = market.shares.values
+    others = market.shares.others or 0.0
     omega = market.ownership.matrix
     p = market.prices
     m = market.lerner
@@ -180,9 +181,9 @@ def calibrate_logit_alm(
     resid = np.full(m.shape, np.nan)
     resid[known] = residuals(best.x)
     shares_total = b * s_in
-    delta = np.log(shares_total / s0) + alpha * p
+    delta = np.log(shares_total / (s0 + b * others)) + alpha * p
     q_inside = market.quantities()
-    demand = Logit(delta, alpha, market_size=float(q_inside.sum()) / b)
+    demand = Logit(delta, alpha, market_size=float(q_inside.sum()) / (b * (1.0 - others)))
     costs = recover_costs(demand, p, omega)
     fitted = (p - costs) / p
     return Calibration(demand, market, costs, fitted, resid, {"alpha": alpha, "outside_share": s0})

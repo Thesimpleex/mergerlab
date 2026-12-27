@@ -12,6 +12,16 @@ from ..market import Market
 from ..units import FloatArray
 
 
+def price_index_harm(log_index: float, exponent: float) -> float:
+    """``(exp(a x) - 1) / a`` with limit ``x`` at ``a = 0``.
+
+    A market whose spending is ``R P^a`` in its price index ``P`` costs consumers ``R`` times this
+    amount when the logarithm of ``P`` rises by ``x``: the integral of spending over ``ln P``. It
+    is the exact compensating variation if spending on the market does not depend on income.
+    """
+    return log_index if exponent == 0.0 else float(np.expm1(exponent * log_index) / exponent)
+
+
 class Demand(ABC):
     """A demand system for ``n_products`` differentiated products.
 
@@ -56,6 +66,14 @@ class Demand(ABC):
             return False
         q = self.quantities(p)
         return bool(np.all(np.isfinite(q)) and np.all(q > 0))
+
+    def withdrawn_products(self, costs: FloatArray, omega: FloatArray) -> tuple[int, ...]:
+        """Products with negative sales where the first-order conditions of all products hold.
+
+        A firm would withdraw them, so the equilibrium is a corner solution. Only demand systems
+        that let sales fall to zero at finite prices can report any.
+        """
+        return ()
 
     def elasticities(self, p: FloatArray) -> FloatArray:
         """Price elasticities ``e[j, k] = d ln q_j / d ln p_k``."""

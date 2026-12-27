@@ -8,13 +8,21 @@ Thresholds are taken from the official texts:
   Guidelines* (August 19, 2010), section 5.3, pp. 18-19.
 * European Commission, *Guidelines on the assessment of horizontal mergers under the
   Council Regulation on the control of concentrations between undertakings*, OJ C 31,
-  5.2.2004, p. 5, paragraphs 17 to 21.
+  5.2.2004, p. 5, paragraphs 17 to 21. They apply to mergers notified before 2027.
+* European Commission, *Guidelines on the assessment of mergers under Council Regulation
+  (EC) No 139/2004*, C(2026) 8802 final, 7.12.2026, paragraphs 67, 69, 116, 131 and 133.
+  They supersede the 2004 text and apply to mergers notified from 1 January 2027
+  (paragraph 3).
 
 A screen is a first indicator. None of the guidelines turns these numbers into a
-finding; the U.S. 2023 presumption is rebuttable and the EU levels "do not give rise to a
-presumption of either the existence or the absence" of concerns (paragraph 21). The EU
-screen therefore never returns ``presumed_harmful``: a combined share of 50% or more is
-reported as ``possible_dominance`` (paragraph 17).
+finding. The U.S. 2023 presumption is rebuttable. Both EU texts name levels at which
+concerns are unlikely and attach no presumption of harm to the levels above them; the 2004
+text says so expressly for its HHI levels (paragraph 21). The EU screens therefore never
+return ``presumed_harmful``: a combined share of 50% or more is reported as
+``possible_dominance`` (2004: paragraph 17, 2026: paragraph 116).
+
+Measures are rounded to nine decimals before they are compared with a threshold, so that a
+share of 16% plus 14% does not exceed 30% through binary rounding.
 """
 
 from __future__ import annotations
@@ -33,8 +41,12 @@ Status = Literal[
     "unlikely_concerns",
     "no_presumption",
     "possible_dominance",
+    "no_indicator",
 ]
-RULESETS = ("us2023", "us2010", "eu2004")
+ALL_RULESETS = ("us2023", "us2010", "eu2026", "eu2004")
+"""Every rule set that can be selected."""
+RULESETS = ("us2023", "us2010", "eu2026")
+"""Rule sets applied by default; ``eu2004`` is for mergers notified before 2027."""
 
 
 @dataclass(frozen=True)
@@ -95,12 +107,14 @@ def concentration(
 ) -> Concentration:
     """HHI before and after the change from ``pre`` to ``post`` ownership.
 
-    ``outside="atomistic"`` computes shares of the total market and treats the outside
-    good as atomistic (it adds nothing to the HHI, the usual convention when the market
-    includes a competitive fringe). ``outside="exclude"`` renormalises the inside shares
-    to one. For shares without an outside good the two coincide.
+    Other sellers belong to the market: they count in every share, but add nothing to the
+    HHI because the size of each is unknown, so the HHI level is a lower bound when there
+    are any. ``outside="exclude"`` leaves the outside good out of the market.
+    ``outside="atomistic"`` counts it like other sellers; that is right only where the
+    outside share stands for a fringe of small sellers. For shares without an outside good
+    the two coincide.
     """
-    s: FloatArray = shares.values if outside == "atomistic" else shares.within_values()
+    s: FloatArray = shares.values if outside == "atomistic" else shares.in_market().values
     hhi_pre = hhi(s, pre)
     hhi_post = hhi(s, post)
     changed = pre.merging_products(post)
@@ -108,6 +122,11 @@ def concentration(
     n_pre = round(float(np.sum(1.0 / pre.matrix.sum(axis=1))))
     n_post = round(float(np.sum(1.0 / post.matrix.sum(axis=1))))
     return Concentration(hhi_pre, hhi_post, hhi_post - hhi_pre, merged, n_pre, n_post)
+
+
+def _compared(c: Concentration) -> tuple[float, float, float]:
+    """Post-merger HHI, HHI change and combined share, free of binary rounding noise."""
+    return round(c.hhi_post, 9), round(c.delta_hhi, 9), round(c.merged_share, 9)
 
 
 def screen_us2023(c: Concentration) -> GuidelineResult:
@@ -119,8 +138,9 @@ def screen_us2023(c: Concentration) -> GuidelineResult:
     """
     cite = "2023 Merger Guidelines, Guideline 1 (section 2.1, pp. 5-6)"
     ref = "Guideline 1"
-    by_hhi = c.hhi_post > 1800 and c.delta_hhi > 100
-    by_share = c.merged_share > 0.30 and c.delta_hhi > 100
+    post, delta, share = _compared(c)
+    by_hhi = post > 1800 and delta > 100
+    by_share = share > 0.30 and delta > 100
     if by_hhi or by_share:
         reasons = []
         if by_hhi:
@@ -163,7 +183,8 @@ def screen_us2010(c: Concentration) -> GuidelineResult:
     cite = "2010 Horizontal Merger Guidelines, section 5.3 (pp. 18-19)"
     ref = "section 5.3"
     name = "U.S. Horizontal Merger Guidelines 2010"
-    if c.delta_hhi < 100:
+    post, delta, _ = _compared(c)
+    if delta < 100:
         return GuidelineResult(
             "us2010",
             name,
@@ -173,7 +194,7 @@ def screen_us2010(c: Concentration) -> GuidelineResult:
             cite,
             ref,
         )
-    if c.hhi_post < 1500:
+    if post < 1500:
         return GuidelineResult(
             "us2010",
             name,
@@ -183,8 +204,8 @@ def screen_us2010(c: Concentration) -> GuidelineResult:
             cite,
             ref,
         )
-    if c.hhi_post <= 2500:
-        if c.delta_hhi > 100:
+    if post <= 2500:
+        if delta > 100:
             return GuidelineResult(
                 "us2010",
                 name,
@@ -205,7 +226,7 @@ def screen_us2010(c: Concentration) -> GuidelineResult:
             cite,
             ref,
         )
-    if c.delta_hhi > 200:
+    if delta > 200:
         return GuidelineResult(
             "us2010",
             name,
@@ -235,13 +256,14 @@ def screen_eu2004(c: Concentration) -> GuidelineResult:
     or HHI above 2,000 with a delta below 150 (paragraph 20, subject to special
     circumstances that no number can capture). A combined share of 50% or more may in
     itself indicate dominance (paragraph 17) and is reported as ``possible_dominance``.
-    Paragraph 21: none of these creates a presumption either way, so no status here is a
-    presumption of harm.
+    Paragraph 21 says of the HHI levels that they create no presumption either way; no status
+    here is a presumption of harm.
     """
     cite = "EU Horizontal Merger Guidelines 2004, paragraphs 17-21"
     ref = "paras 17-21"
     name = "EU Horizontal Merger Guidelines 2004"
-    if c.merged_share >= 0.50:
+    post, delta, share = _compared(c)
+    if share >= 0.50:
         return GuidelineResult(
             "eu2004",
             name,
@@ -252,16 +274,16 @@ def screen_eu2004(c: Concentration) -> GuidelineResult:
             ref,
         )
     safe = []
-    if 0 < c.merged_share <= 0.25:
+    if 0 < share <= 0.25:
         safe.append(f"combined share {c.merged_share:.1%} does not exceed 25% (paragraph 18)")
-    if c.hhi_post < 1000:
+    if post < 1000:
         safe.append(f"post-merger HHI {c.hhi_post:,.0f} is below 1,000 (paragraph 19)")
-    elif c.hhi_post <= 2000 and c.delta_hhi < 250:
+    elif post <= 2000 and delta < 250:
         safe.append(
             f"post-merger HHI {c.hhi_post:,.0f} is between 1,000 and 2,000 with a delta of "
             f"{c.delta_hhi:,.0f} < 250 (paragraph 20)"
         )
-    elif c.hhi_post > 2000 and c.delta_hhi < 150:
+    elif post > 2000 and delta < 150:
         safe.append(
             f"post-merger HHI {c.hhi_post:,.0f} is above 2,000 with a delta of "
             f"{c.delta_hhi:,.0f} < 150 (paragraph 20)"
@@ -277,7 +299,7 @@ def screen_eu2004(c: Concentration) -> GuidelineResult:
         )
     extra = (
         " Share of 40% to 50% has led to dominance findings (paragraph 17)."
-        if (0.40 <= c.merged_share < 0.50)
+        if (0.40 <= share < 0.50)
         else ""
     )
     return GuidelineResult(
@@ -292,12 +314,97 @@ def screen_eu2004(c: Concentration) -> GuidelineResult:
     )
 
 
+def screen_eu2026(c: Concentration) -> GuidelineResult:
+    """EU merger guidelines of 7 December 2026, C(2026) 8802 final.
+
+    Paragraph 133 lists market structures "indicative that a merger between competitors does
+    not give rise to anticompetitive effects": (a) combined share below 25%; (b) combined
+    share below 50% and delta below 150; (c) post-merger HHI below 1,000; (d) post-merger HHI
+    between 1,000 and 2,000 and delta below 250. Exceptions remain possible (footnote 197).
+    Outside that list the text sets no presumption of harm, so the reading is
+    ``no_indicator``. For high combined shares (40% or more, paragraph 67) and for highly
+    concentrated markets (HHI above 2,000) the Commission relies on substantial evidence
+    pointing away from anticompetitive effects (paragraph 131). Shares of 50% or more held
+    over a sustained period are, save in exceptional circumstances, evidence of dominance
+    (paragraph 116), reported as ``possible_dominance``; a screen of current shares cannot
+    tell whether they have been sustained.
+    """
+    cite = "EU merger guidelines 2026, C(2026) 8802 final, paragraphs 67, 116, 131 and 133"
+    ref = "para 133"
+    name = "EU Merger Guidelines 2026"
+    post, delta, share = _compared(c)
+    if share >= 0.50:
+        return GuidelineResult(
+            "eu2026",
+            name,
+            "possible_dominance",
+            f"Combined share {c.merged_share:.1%} is 50% or more: if held over a sustained period, "
+            "evidence of a dominant position save in exceptional circumstances (paragraph 116); "
+            "this is not a presumption of harm.",
+            cite,
+            "para 116",
+        )
+    safe = []
+    if 0 < share < 0.25:
+        safe.append(f"combined share {c.merged_share:.1%} is below 25% (point a)")
+    if 0 < share < 0.50 and delta < 150:
+        safe.append(
+            f"combined share {c.merged_share:.1%} is below 50% with a delta of "
+            f"{c.delta_hhi:,.0f} < 150 (point b)"
+        )
+    if post < 1000:
+        safe.append(f"post-merger HHI {c.hhi_post:,.0f} is below 1,000 (point c)")
+    elif post <= 2000 and delta < 250:
+        safe.append(
+            f"post-merger HHI {c.hhi_post:,.0f} is between 1,000 and 2,000 with a delta of "
+            f"{c.delta_hhi:,.0f} < 250 (point d)"
+        )
+    if safe:
+        return GuidelineResult(
+            "eu2026",
+            name,
+            "unlikely_concerns",
+            "Market structure indicative of no anticompetitive effects between competitors "
+            "(paragraph 133): " + "; ".join(safe) + ".",
+            cite,
+            ref,
+        )
+    high = []
+    if share >= 0.40:
+        high.append(f"a high combined share ({c.merged_share:.1%})")
+    if post > 2000:
+        high.append(f"a highly concentrated market (HHI above 2,000, delta {c.delta_hhi:,.0f})")
+    extra = (
+        " With "
+        + " and ".join(high)
+        + ", clearance rests on substantial evidence pointing away from anticompetitive effects "
+        "(paragraph 131)."
+        if high
+        else ""
+    )
+    return GuidelineResult(
+        "eu2026",
+        name,
+        "no_indicator",
+        f"None of the structures of paragraph 133 applies (post-merger HHI {c.hhi_post:,.0f}, "
+        f"delta {c.delta_hhi:,.0f}, combined share {c.merged_share:.1%}): no indicator of absence "
+        "of concerns, and no presumption of harm." + extra,
+        cite,
+        ref,
+    )
+
+
 def screen(c: Concentration, rulesets: tuple[str, ...] = RULESETS) -> list[GuidelineResult]:
-    """Apply the requested rule sets (``us2023``, ``us2010``, ``eu2004``)."""
-    fns = {"us2023": screen_us2023, "us2010": screen_us2010, "eu2004": screen_eu2004}
+    """Apply the requested rule sets (``us2023``, ``us2010``, ``eu2026``, ``eu2004``)."""
+    fns = {
+        "us2023": screen_us2023,
+        "us2010": screen_us2010,
+        "eu2026": screen_eu2026,
+        "eu2004": screen_eu2004,
+    }
     out = []
     for r in rulesets:
         if r not in fns:
-            raise ValueError(f"unknown rule set {r!r}; choose from {RULESETS}")
+            raise ValueError(f"unknown rule set {r!r}; choose from {ALL_RULESETS}")
         out.append(fns[r](c))
     return out

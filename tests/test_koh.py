@@ -23,7 +23,8 @@ SHARES = [0.174, 0.154, 0.65]  # Heinz, Beech-Nut, Gerber (revenue shares of the
 OUTSIDE = 0.022
 INCOME = 865.0
 
-# Koh (2025), Table 1: sigma, phi, V0, rho1, rho2, delta CS in million USD (printed precision).
+# Koh (2025), Table 1: sigma, phi, V0, rho1, rho2, delta CS in million USD as printed, except V0
+# at sigma 3, where the table prints 432.00 and Y / (sigma - 1) is 432.50.
 TABLE_1 = [
     (1.5, 3.00, 1730.00, 0.37, 1.09, 37.68),
     (2.0, 2.00, 865.00, 0.59, 1.04, 28.48),

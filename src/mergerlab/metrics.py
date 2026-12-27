@@ -281,6 +281,18 @@ def diversion_from_demand(
     return Diversion.share(share)
 
 
+def aggregate_elasticity(demand: Demand, p: FloatArray) -> float:
+    """Elasticity of the combined unit sales of all modelled products to a common price rise.
+
+    ``sum_jk (dq_j / dp_k) p_k / sum_j q_j``: the percentage change of total units when every
+    listed price rises by 1%, with the prices of other sellers and of the outside good fixed.
+    Without other sellers it is the price elasticity of the market. Calibrations to the same
+    shares and margins can differ in it, and then so do their merger effects.
+    """
+    q, jac = demand.quantities_and_jacobian(p)
+    return float((jac @ p).sum() / q.sum())
+
+
 # -------------------------------------------------------------- hypothetical monopolist
 
 
@@ -330,6 +342,7 @@ class HMTest:
     critical_loss: float
     actual_loss: float
     max_increase: float
+    merging: tuple[int, ...] | None = None
 
 
 def critical_loss(ssnip: float, lerner_margin: float) -> float:
@@ -349,15 +362,21 @@ def hypothetical_monopolist_test(
     ssnip: float = 0.05,
     rivals: str = "fixed",
     ownership: Ownership | None = None,
+    merging: ArrayLike | None = None,
 ) -> HMTest:
     """Hypothetical monopolist test by simulation.
 
     The hypothetical monopolist owns ``products`` and sets their profit-maximising
     prices (solver gate enforced). ``rivals="fixed"`` holds the other products' prices
-    constant (as in the 2010 HMG, section 4.1); ``"respond"`` lets them re-optimise under
-    ``ownership`` (pre-merger ownership by default: separate owners). The candidate
-    market passes if the monopolist's optimum raises the price of at least one product
-    by at least ``ssnip``.
+    constant, as both U.S. guidelines require; ``"respond"`` lets them re-optimise under
+    ``ownership`` (pre-merger ownership by default: separate owners).
+
+    With ``merging``, the products of the merging firms, the test is that of section 4.1.1 of
+    the 2010 Horizontal Merger Guidelines: the monopolist raises the price of at least one
+    product in the market by ``ssnip`` or more, *including at least one product sold by one of
+    the merging firms*. Without it the test is that of section 4.3.A of the 2023 Merger
+    Guidelines, a price rise "for at least one product in the group". ``max_increase`` is the
+    largest increase among the products the test looks at.
 
     Also reported: whether a uniform SSNIP is profitable, and the critical-loss shortcut
     ``t / (t + m)`` with the revenue-weighted margin against the revenue-weighted unit
@@ -371,6 +390,13 @@ def hypothetical_monopolist_test(
         raise ValueError("rivals must be 'fixed' or 'respond'")
     if not ssnip > 0:
         raise ValueError("ssnip must be positive")
+    counted = np.ones(idx.size, dtype=bool)
+    parties: tuple[int, ...] | None = None
+    if merging is not None:
+        parties = tuple(int(i) for i in np.unique(np.asarray(merging, dtype=int)))
+        counted = np.isin(idx, parties)
+        if not counted.any():
+            raise ValueError("the candidate market must contain a product of a merging firm")
     if rivals == "fixed":
         sub = _Restricted(demand, idx, p)
         eq = solve_bertrand(sub, costs[idx], np.ones((idx.size, idx.size)), p[idx])
@@ -395,11 +421,12 @@ def hypothetical_monopolist_test(
         tuple(int(i) for i in idx),
         ssnip,
         increase,
-        bool(increase.max() >= ssnip - 1e-12),
+        bool(increase[counted].max() >= ssnip - 1e-12),
         profit1 > profit0,
         critical_loss(ssnip, margin),
         loss,
-        float(increase.max()),
+        float(increase[counted].max()),
+        parties,
     )
 
 
@@ -414,9 +441,10 @@ def producer_surplus(demand: Demand, p: FloatArray, costs: FloatArray) -> FloatA
 def compensating_variation(demand: Demand, p0: FloatArray, p1: FloatArray) -> float:
     """Money that consumers must receive to be as well off at ``p1`` as at ``p0``.
 
-    Equals ``CS(p0) - CS(p1)`` for the demand system's surplus function: closed form for
-    logit, nested logit and CES, a Marshallian path integral for linear demand and PCAIDS
-    (exact when income effects are absent).
+    Equals ``CS(p0) - CS(p1)`` for the demand system's surplus function: exact for logit,
+    nested logit and CES with an outside good. For CES and PCAIDS with a given market elasticity
+    it is exact if spending on the market does not depend on income, for linear demand if there
+    are no income effects.
     """
     return demand.consumer_surplus(p0) - demand.consumer_surplus(p1)
 

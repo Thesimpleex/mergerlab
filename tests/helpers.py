@@ -14,7 +14,7 @@ DATA = Path(__file__).parent / "data"
 
 
 def load_json(name: str) -> dict[str, Any]:
-    return json.loads((DATA / name).read_text())
+    return json.loads((DATA / name).read_text(encoding="utf-8"))
 
 
 def nan_list(values: list[float | None]) -> list[float]:

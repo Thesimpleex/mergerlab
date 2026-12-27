@@ -32,7 +32,7 @@ from .case import Case
 from .errors import CalibrationError, EquilibriumNotFound
 from .market import Market
 from .metrics import cmcr_from_demand
-from .simulate import MODEL_LABELS, ModelSpec, calibrate
+from .simulate import MODEL_LABELS, ModelSpec, calibrate, failure
 from .supply import DEFAULT_GATE, solve_bertrand
 from .uncertainty import MARGIN_BOUNDS, Priors, default_diversion
 from .units import Diversion, FloatArray, Margins, Ownership
@@ -49,6 +49,7 @@ __all__ = [
 
 DIVERSION_QUANTILES = (0.05, 0.95)
 _MAX_SAVING = 0.999
+_FLAT = 1e-12  # average price change that counts as none
 
 
 @dataclass(frozen=True)
@@ -178,7 +179,7 @@ class _Problem:
                 cal.demand, cal.costs * (1.0 - saving), self.post, market.prices, tol=self.tol
             )
         except EquilibriumNotFound as exc:
-            return "solver_failed", str(exc), None
+            return *failure(exc, market), None
         return "ok", None, self.average(eq.prices / market.prices - 1.0)
 
 
@@ -262,7 +263,7 @@ def _diversion_input(problem: _Problem, concentration: float) -> _Input | None:
     try:
         base = default_diversion(market)
     except ValueError:
-        return None  # shares cannot be put on a quantity basis: linear demand fails as well
+        return None  # no quantity shares or no outside share: linear demand fails as well
     partner = (post.matrix - market.ownership.matrix) > 0
     idx = list(problem.parties)
     to_partner = np.where(partner, base, 0.0).sum(axis=1)[idx]
@@ -317,7 +318,18 @@ def _inputs(problem: _Problem, specs: Sequence[ModelSpec], priors: Priors) -> li
                 lambda s, mk, v: (replace(s, sigma=v), mk),
             )
         )
-    if pcaids is not None and priors.market_elasticity_range is not None:
+    if market.market_elasticity is not None and priors.market_elasticity_range is not None:
+        out.append(
+            _Input(
+                "market_elasticity",
+                "Market elasticity",
+                market.market_elasticity,
+                priors.market_elasticity_range,
+                lambda s: s.kind != "logit_alm",
+                lambda s, mk, v: (s, replace(mk, market_elasticity=v)),
+            )
+        )
+    elif pcaids is not None and priors.market_elasticity_range is not None:
         out.append(
             _Input(
                 "market_elasticity",
@@ -354,16 +366,20 @@ def _not_varied(market: Market, specs: Sequence[ModelSpec], priors: Priors) -> t
         out.append("margins (margin_halfwidth is 0)")
     if "nested_logit" in kinds and priors.sigma_range is None:
         out.append("nesting parameter (no sigma_range)")
-    if "pcaids" in kinds:
-        if priors.market_elasticity_range is None:
+    if priors.market_elasticity_range is None:
+        if market.market_elasticity is not None:
+            out.append("market elasticity (no market_elasticity_range)")
+        elif "pcaids" in kinds:
             out.append("PCAIDS market elasticity (no market_elasticity_range)")
-        if kinds["pcaids"].own_elasticity is not None:
-            out.append("PCAIDS own-price elasticity (given directly)")
+    if "pcaids" in kinds and kinds["pcaids"].own_elasticity is not None:
+        out.append("PCAIDS own-price elasticity (given directly)")
     if "linear" in kinds and priors.diversion_concentration is None:
         out.append("linear-demand diversion ratios (no diversion_concentration)")
     uses_outside = {"logit", "nested_logit", "ces", "linear"} & set(kinds)
     if uses_outside and market.shares.has_outside and priors.outside_share_range is None:
         out.append("outside share (no outside_share_range)")
+    if market.shares.others is not None:
+        out.append("share of other sellers (taken as given)")
     return tuple(out)
 
 
@@ -377,7 +393,13 @@ def breakeven_efficiency(
 
     The average weights each merging product's percentage price change by its pre-merger
     revenue. Every trial saving is a full post-merger equilibrium under the solver gate. The
-    result also carries the CMCR of each merging product and its average, for comparison.
+    search starts between the smallest and the largest CMCR of the merging products: a uniform
+    saving below the first leaves every cost above the level that keeps prices flat, one above
+    the second pushes every cost below it. The result also carries the CMCR of each merging
+    product and its average, for comparison.
+
+    ``average_change_without`` is ``None``, with the reason in ``message``, if the merger without
+    a saving has no equilibrium that can be computed.
     """
     problem = _problem(market, post, 0.0, tol)
     try:
@@ -398,6 +420,8 @@ def breakeven_efficiency(
     )
     party = np.zeros(p0.size)
     party[idx] = 1.0
+    without: float | None = None
+    message: str | None = None
 
     def change(saving: float) -> FloatArray:
         eq = solve_bertrand(cal.demand, cal.costs * (1.0 - saving * party), post, p0, tol=tol)
@@ -408,36 +432,83 @@ def breakeven_efficiency(
 
     try:
         without = average(0.0)
-        if without <= 1e-12:
-            saving = 0.0
-        else:
-            lo, f_lo = 0.0, without
-            for hi in (min(1.25 * guess, 0.5), min(2.0 * guess, 0.9), 0.95, _MAX_SAVING):
-                if hi <= lo:
-                    continue
-                f_hi = average(hi)
-                if f_hi <= 0:
-                    break
-                lo, f_lo = hi, f_hi
-            else:
-                message = (
-                    f"even a {_MAX_SAVING:.1%} saving leaves the average price {f_lo:+.1%} above "
-                    "the pre-merger level"
-                )
-                return replace(
-                    result, status="not_reachable", message=message, average_change_without=without
-                )
-            saving = bracketed_root(average, lo, hi, f_lo, f_hi, tol=1e-12)
+    except EquilibriumNotFound as exc:
+        message = f"without a saving there is no result: {failure(exc, market)[1]}"
+    result = replace(result, message=message, average_change_without=without)
+    try:
+        found: float | None = None
+        if without is not None and without <= _FLAT:
+            found = 0.0
+        elif float(np.min(cm.relative[idx])) < _MAX_SAVING:
+            found = _flat_saving(average, cm.relative[idx], without)
+        if found is None:
+            reason = "no saving below 100% of marginal cost keeps the average price flat"
+            return replace(
+                result,
+                status="not_reachable",
+                message=f"{message}; {reason}" if message else reason,
+            )
+        saving = found
         final = change(saving)
     except EquilibriumNotFound as exc:
-        return replace(result, status="solver_failed", message=str(exc))
+        status, reason = failure(exc, market)
+        return replace(result, status=status, message=reason)
     return replace(
         result,
         saving=saving,
         saving_amount=float(saving * np.sum(cal.costs[idx] * q0[idx])),
         price_change=final[idx],
-        average_change_without=without,
     )
+
+
+def _flat_saving(
+    average: Callable[[float], float], cmcr: FloatArray, without: float | None
+) -> float | None:
+    """Root of ``average`` in the uniform saving, or ``None`` if none below 100% is enough."""
+    lo, hi = (float(np.clip(x, 0.0, _MAX_SAVING)) for x in (np.min(cmcr), np.max(cmcr)))
+    try:
+        f_lo = average(lo)
+    except EquilibriumNotFound as exc:
+        found = _above_failure(average, lo, hi)
+        if found is None:
+            raise exc
+        lo, f_lo, hi = found
+    if abs(f_lo) <= _FLAT:
+        return lo
+    if f_lo < 0:  # prices already fall at the smallest CMCR: look between zero and there
+        if without is None:
+            without = average(0.0)
+        return bracketed_root(average, 0.0, lo, without, f_lo, tol=1e-12)
+    f_hi = average(hi) if hi > lo else f_lo
+    while f_hi > _FLAT:
+        if hi >= _MAX_SAVING:
+            return None
+        lo, f_lo = hi, f_hi
+        hi = min(0.5 * (1.0 + hi), _MAX_SAVING)
+        f_hi = average(hi)
+    return hi if abs(f_hi) <= _FLAT else bracketed_root(average, lo, hi, f_lo, f_hi, tol=1e-12)
+
+
+def _above_failure(
+    average: Callable[[float], float], bad: float, hi: float
+) -> tuple[float, float, float] | None:
+    """A saving with an equilibrium and rising prices, when there is none at ``bad``.
+
+    Returned with its price change and with a larger saving at which prices do not rise.
+    """
+    if average(hi) > 0:
+        return hi, average(hi), hi
+    for _ in range(40):
+        mid = 0.5 * (bad + hi)
+        try:
+            f_mid = average(mid)
+        except EquilibriumNotFound:
+            bad = mid
+            continue
+        if f_mid > 0:
+            return mid, f_mid, hi
+        hi = mid
+    return None
 
 
 def _problem(market: Market, post: Ownership, efficiency: float, tol: float) -> _Problem:
@@ -460,7 +531,7 @@ def sensitivity_analysis(
 
     The ranges are those of ``priors``, the same that the Monte Carlo bands draw from: margins
     within plus or minus ``margin_halfwidth``, and the stated ranges of the nesting parameter,
-    the PCAIDS market elasticity and the outside share. Diversion ratios have a distribution
+    the market elasticity and the outside share. Diversion ratios have a distribution
     rather than a range; they move between its 5th and 95th percentile.
     """
     priors = priors or Priors()

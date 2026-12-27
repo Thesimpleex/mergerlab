@@ -93,10 +93,14 @@ def check_prices(prices: ArrayLike) -> FloatArray:
 class Shares:
     """Market shares with an explicit basis and outside-good convention.
 
-    ``values`` are the shares of the inside products. If ``outside`` is ``None`` the
-    values sum to one (shares *within* the market; no outside good). Otherwise the
-    values are shares of a total market that also contains an outside good with
-    share ``outside``, and they sum to ``1 - outside``.
+    ``values`` are the shares of the listed products. If ``outside`` is ``None`` they
+    are shares *within* the market (no outside good). Otherwise they are shares of a
+    total that also contains an outside good with share ``outside``.
+
+    ``others`` is the share of sellers that belong to the market but are not listed as
+    products. The outside good is what customers turn to when they leave the market; it
+    is no part of the market and of its concentration. ``values``, ``others`` and
+    ``outside`` sum to one.
 
     Use :meth:`within` and :meth:`total` to construct instances.
     """
@@ -104,57 +108,88 @@ class Shares:
     values: FloatArray
     basis: ShareBasis
     outside: float | None = None
+    others: float | None = None
 
     def __post_init__(self) -> None:
         v = _vector(self.values, "shares")
         if np.any(v <= 0):
             raise ValueError("shares must be strictly positive")
         total = float(v.sum())
+        if self.others is not None and not 0.0 < self.others < 1.0:
+            raise ValueError("the share of other sellers must lie strictly between 0 and 1")
+        rest = self.others or 0.0
+        plus = f" plus the share of other sellers ({rest:.6f})" if rest else ""
         if self.outside is None:
-            if abs(total - 1.0) > _SUM_TOL:
+            if abs(total + rest - 1.0) > _SUM_TOL:
                 raise ValueError(
-                    f"shares within the market must sum to 1 (got {total:.6f}); "
+                    f"shares within the market must sum to 1 (got {total:.6f}{plus}); "
                     "use Shares.total(...) if they are shares of a market that "
                     "includes an outside good"
                 )
-            v = v / total
+            v = v / total * (1.0 - rest)
         else:
             if not 0.0 < self.outside < 1.0:
                 raise ValueError("outside share must lie strictly between 0 and 1")
-            if abs(total + self.outside - 1.0) > _SUM_TOL:
+            if abs(total + rest + self.outside - 1.0) > _SUM_TOL:
                 raise ValueError(
-                    f"inside shares ({total:.6f}) plus outside share ({self.outside:.6f}) "
-                    "must sum to 1"
+                    f"inside shares ({total:.6f}){plus} plus outside share "
+                    f"({self.outside:.6f}) must sum to 1"
                 )
         object.__setattr__(self, "values", v)
         object.__setattr__(self, "basis", ShareBasis(self.basis))
 
     @classmethod
-    def within(cls, values: ArrayLike, basis: ShareBasis | str) -> Shares:
-        """Shares of the inside products only; they must sum to one."""
-        return cls(np.asarray(values, dtype=float), ShareBasis(basis), None)
+    def within(
+        cls, values: ArrayLike, basis: ShareBasis | str, others: float | None = None
+    ) -> Shares:
+        """Shares of a market without an outside good.
+
+        They sum to one, together with the share of ``others`` if there are other sellers.
+        """
+        return cls(np.asarray(values, dtype=float), ShareBasis(basis), None, others)
 
     @classmethod
     def total(
-        cls, values: ArrayLike, basis: ShareBasis | str, outside: float | None = None
+        cls,
+        values: ArrayLike,
+        basis: ShareBasis | str,
+        outside: float | None = None,
+        others: float | None = None,
     ) -> Shares:
         """Shares of a market that includes an outside good.
 
-        If ``outside`` is omitted it is ``1 - sum(values)``, which must be positive.
+        If ``outside`` is omitted it is one minus all other shares, which must be positive.
         """
         v = np.asarray(values, dtype=float)
-        s0 = 1.0 - float(v.sum()) if outside is None else float(outside)
+        s0 = 1.0 - float(v.sum()) - (others or 0.0) if outside is None else float(outside)
         if outside is None and s0 <= _SUM_TOL:
             raise ValueError("shares sum to one: there is no room for an outside good")
-        return cls(v, ShareBasis(basis), s0)
+        return cls(v, ShareBasis(basis), s0, others)
 
     @property
     def has_outside(self) -> bool:
         return self.outside is not None
 
     def within_values(self) -> FloatArray:
-        """Inside shares renormalised to sum to one."""
+        """Shares of the listed products renormalised to sum to one."""
         return self.values / self.values.sum()
+
+    def in_market(self) -> Shares:
+        """Shares of the market proper: other sellers included, the outside good excluded."""
+        if self.outside is None:
+            return self
+        total = float(self.values.sum()) + (self.others or 0.0)
+        others = None if self.others is None else self.others / total
+        return Shares(self.values / total, self.basis, None, others)
+
+    def with_one_alternative(self) -> Shares:
+        """Other sellers and the outside good merged into one alternative.
+
+        Demand systems that hold the prices of both fixed cannot tell them apart.
+        """
+        if self.others is None:
+            return self
+        return Shares(self.values, self.basis, self.others + (self.outside or 0.0))
 
     def require(self, basis: ShareBasis, outside: bool | None, who: str) -> None:
         """Raise ``ValueError`` unless the shares have the convention ``who`` needs."""
@@ -176,7 +211,11 @@ class Shares:
             )
 
     def _convert(
-        self, prices: ArrayLike, target: ShareBasis, outside_price: float | None
+        self,
+        prices: ArrayLike,
+        target: ShareBasis,
+        outside_price: float | None,
+        others_price: float | None,
     ) -> Shares:
         if self.basis is target:
             return self
@@ -184,9 +223,19 @@ class Shares:
         if p.shape != self.values.shape:
             raise ValueError("prices and shares must have the same length")
         scale = p if target is ShareBasis.REVENUE else 1.0 / p
+        inside = self.values * scale
+        others = 0.0
+        if self.others is not None:
+            if others_price is not None and not others_price > 0:
+                raise ValueError("the price of other sellers must be positive")
+            # without a price of their own, other sellers charge the average price per unit
+            factor = float(inside.sum() / self.values.sum())
+            if others_price is not None:
+                factor = others_price if target is ShareBasis.REVENUE else 1.0 / others_price
+            others = self.others * factor
         if not self.has_outside:
-            scaled = self.values * scale
-            return Shares.within(scaled / scaled.sum(), target)
+            total = inside.sum() + others
+            return Shares.within(inside / total, target, others / total if others else None)
         if outside_price is None or not outside_price > 0:
             raise ValueError(
                 "shares that include an outside good cannot be converted between quantity "
@@ -195,24 +244,34 @@ class Shares:
                 "Shares.within and add the outside share on the new basis with with_outside()"
             )
         out_scale = outside_price if target is ShareBasis.REVENUE else 1.0 / outside_price
-        inside = self.values * scale
         outside = float(self.outside) * out_scale  # type: ignore[arg-type]
-        total = inside.sum() + outside
-        return Shares(inside / total, target, outside / total)
+        total = inside.sum() + others + outside
+        return Shares(inside / total, target, outside / total, others / total if others else None)
 
-    def to_revenue(self, prices: ArrayLike, outside_price: float | None = None) -> Shares:
+    def to_revenue(
+        self,
+        prices: ArrayLike,
+        outside_price: float | None = None,
+        others_price: float | None = None,
+    ) -> Shares:
         """Quantity shares to revenue shares: ``w_j`` proportional to ``p_j s_j``.
 
-        With an outside good its price ``outside_price`` is required.
+        With an outside good its price ``outside_price`` is required. Other sellers charge
+        ``others_price``, by default the average price per unit of the listed products.
         """
-        return self._convert(prices, ShareBasis.REVENUE, outside_price)
+        return self._convert(prices, ShareBasis.REVENUE, outside_price, others_price)
 
-    def to_quantity(self, prices: ArrayLike, outside_price: float | None = None) -> Shares:
+    def to_quantity(
+        self,
+        prices: ArrayLike,
+        outside_price: float | None = None,
+        others_price: float | None = None,
+    ) -> Shares:
         """Revenue shares to quantity shares: ``s_j`` proportional to ``w_j / p_j``.
 
-        With an outside good its price ``outside_price`` is required.
+        Prices of the outside good and of other sellers as in :meth:`to_revenue`.
         """
-        return self._convert(prices, ShareBasis.QUANTITY, outside_price)
+        return self._convert(prices, ShareBasis.QUANTITY, outside_price, others_price)
 
     def with_outside(self, outside: float) -> Shares:
         """Rescale within-market shares so that an outside good has share ``outside``."""
@@ -220,7 +279,8 @@ class Shares:
             raise ValueError("shares already include an outside good")
         if not 0.0 < outside < 1.0:
             raise ValueError("outside share must lie strictly between 0 and 1")
-        return Shares(self.values * (1.0 - outside), self.basis, float(outside))
+        others = None if self.others is None else self.others * (1.0 - outside)
+        return Shares(self.values * (1.0 - outside), self.basis, float(outside), others)
 
 
 @dataclass(frozen=True)

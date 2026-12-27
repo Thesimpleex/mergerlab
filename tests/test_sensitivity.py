@@ -1,5 +1,6 @@
 """Sensitivity rows and break-even efficiency against direct recalculation and closed forms."""
 
+import warnings
 from dataclasses import replace
 
 import numpy as np
@@ -15,6 +16,7 @@ from mergerlab import (
     Shares,
     breakeven_efficiency,
     cmcr_two_product,
+    quick_case,
     run_monte_carlo,
     sensitivity_analysis,
     simulate_one,
@@ -114,7 +116,58 @@ def test_break_even_reports_a_saving_that_cannot_be_reached():
     )
     b = breakeven_efficiency(ModelSpec("logit"), mk, mk.ownership.merged(["A", "B"]))
     assert b.status == "not_reachable"
-    assert "99.9%" in b.message and b.saving is None and b.average_change_without > 0
+    assert "no saving below 100%" in b.message
+    assert b.saving is None and b.average_change_without > 0
+
+
+@pytest.mark.parametrize("kind", ["logit", "ces", "linear", "pcaids"])
+def test_break_even_is_found_where_the_cmcr_exceeds_one_half(kind):
+    """Three of four firms merge without other sellers: upper bounds far above the CMCR fail."""
+    case = quick_case([33, 28, 22, 17], [1, 2, 3], 45).case
+    spec = next(s for s in case.models if s.kind == kind)
+    b = breakeven_efficiency(spec, case.market, case.post)
+    assert b.ok, b.message
+    assert 0.5 < b.cmcr.min() < b.saving < b.cmcr.max()
+    after = simulate_one(spec, case.market, case.post, efficiency=b.saving)
+    w = np.array([33, 28, 22]) / 83
+    assert w @ after.price_change[:3] == pytest.approx(0.0, abs=1e-10)
+
+
+@pytest.mark.parametrize(
+    ("shares", "kwargs"),
+    [([80, 4, 16], {"outside_share": 10}), ([80, 3, 17], {"market_elasticity": -0.4})],
+)
+def test_break_even_where_the_merger_without_a_saving_withdraws_a_product(shares, kwargs):
+    """Linear demand, large and small firm: only a saving keeps the small product on sale."""
+    case = quick_case(shares, [1, 2], 60, **kwargs).case
+    spec = next(s for s in case.models if s.kind == "linear")
+    out = simulate_one(spec, case.market, case.post)
+    assert out.status == "corner_solution" and "Firm 2 would be withdrawn" in out.message
+    # by hand: the first-order conditions are linear and hold only at negative sales
+    cal = out.calibration
+    b = cal.demand.slopes
+    own = np.array([[1, 1, 0], [1, 1, 0], [0, 0, 1]]) * b.T
+    p = np.linalg.solve(b + own, own @ cal.costs - cal.demand.intercept)
+    assert (cal.demand.intercept + b @ p)[1] < 0
+    r = breakeven_efficiency(spec, case.market, case.post)
+    assert r.average_change_without is None
+    if r.ok:
+        assert "without a saving" in r.message
+        after = simulate_one(spec, case.market, case.post, efficiency=r.saving)
+        w = np.array(shares[:2]) / sum(shares[:2])
+        assert w @ after.price_change[:2] == pytest.approx(0.0, abs=1e-10)
+    else:
+        assert r.status == "corner_solution"
+
+
+def test_failed_calibrations_and_solves_raise_no_numerical_warnings():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        case = quick_case([60, 40], [1, 2], 40).case
+        kinds = {s.kind: simulate_one(s, case.market, case.post).status for s in case.models}
+        case_sensitivity(case)
+    assert kinds["pcaids"] == kinds["ces"] == "solver_failed"
+    assert kinds["logit"] == kinds["linear"] == "ok"
 
 
 def _row(report, key, kind):
@@ -203,7 +256,7 @@ def test_beta_marginal_of_the_dirichlet_is_what_the_ends_use():
 
 def test_an_end_that_cannot_be_calibrated_is_reported_with_the_last_value_that_works(tmp_path):
     path = tmp_path / "heinz.toml"
-    path.write_text(bundled_case_text("heinz"))
+    path.write_text(bundled_case_text("heinz"), encoding="utf-8")
     from mergerlab import load_case
 
     case = load_case(path)

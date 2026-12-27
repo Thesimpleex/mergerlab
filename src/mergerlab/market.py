@@ -29,11 +29,19 @@ class Market:
     revenue
         Optional total sales revenue of the inside products at pre-merger prices, in
         currency units. It fixes the absolute scale (units sold, dollar synergies,
-        consumer surplus in currency). If omitted everything is per unit of inside
-        sales (inside quantity normalised to one).
+        consumer surplus in currency). If omitted the sales of the inside products are
+        normalised to one, so that every amount is a fraction of these sales.
     outside_price
         Price of the outside good. Needed only to translate shares that include an
         outside good between quantity and revenue bases (:meth:`as_basis`).
+    others_price
+        Price of sellers that belong to the market but are not listed; by default the
+        average price per unit of the listed products. Used for the same translation.
+    market_elasticity
+        Price elasticity of demand for the whole market, a negative number. It takes the
+        place of an outside share that is not known: the demand forms are then calibrated
+        so that a uniform 1% price increase of all sellers in the market lowers its
+        demand by this percentage.
     """
 
     prices: FloatArray
@@ -43,6 +51,8 @@ class Market:
     labels: tuple[str, ...]
     revenue: float | None = None
     outside_price: float | None = None
+    others_price: float | None = None
+    market_elasticity: float | None = None
 
     def __post_init__(self) -> None:
         p = check_prices(self.prices)
@@ -59,6 +69,16 @@ class Market:
             raise ValueError("revenue must be positive")
         if self.outside_price is not None and not self.outside_price > 0:
             raise ValueError("outside_price must be positive")
+        if self.others_price is not None and not self.others_price > 0:
+            raise ValueError("others_price must be positive")
+        if self.market_elasticity is not None:
+            if not self.market_elasticity < 0:
+                raise ValueError("market_elasticity must be negative")
+            if self.shares.has_outside:
+                raise ValueError(
+                    "give either an outside share or a market elasticity: with shares, prices "
+                    "and a margin, each of the two determines the other"
+                )
         object.__setattr__(self, "prices", p)
         object.__setattr__(self, "labels", tuple(self.labels))
 
@@ -72,6 +92,8 @@ class Market:
         labels: Sequence[str] | None = None,
         revenue: float | None = None,
         outside_price: float | None = None,
+        others_price: float | None = None,
+        market_elasticity: float | None = None,
     ) -> Market:
         n = len(prices)
         names = tuple(labels) if labels is not None else tuple(f"P{i + 1}" for i in range(n))
@@ -83,6 +105,8 @@ class Market:
             names,
             revenue,
             outside_price,
+            others_price,
+            market_elasticity,
         )
 
     @property
@@ -116,35 +140,52 @@ class Market:
         Shares that include an outside good need ``outside_price`` for the conversion.
         """
         shares = (
-            self.shares.to_quantity(self.prices, self.outside_price)
+            self.shares.to_quantity(self.prices, self.outside_price, self.others_price)
             if basis is ShareBasis.QUANTITY
-            else self.shares.to_revenue(self.prices, self.outside_price)
+            else self.shares.to_revenue(self.prices, self.outside_price, self.others_price)
         )
         return replace(self, shares=shares)
 
     def within(self) -> Market:
-        """The same market with shares restricted to the inside products (sum to one)."""
+        """The same market without its outside good; other sellers stay in."""
         if not self.shares.has_outside:
             return self
-        return replace(self, shares=Shares.within(self.shares.within_values(), self.shares.basis))
+        return replace(self, shares=self.shares.in_market())
+
+    def with_one_alternative(self) -> Market:
+        """The same market with other sellers and the outside good as one alternative.
+
+        This is what demand systems with a fixed outside option see: neither price moves.
+        """
+        if self.shares.others is None:
+            return self
+        return replace(self, shares=self.shares.with_one_alternative(), market_elasticity=None)
 
     def with_outside_share(self, outside: float) -> Market:
-        """The same market with another outside share; the inside shares are rescaled."""
-        inside = Shares.within(self.shares.within_values(), self.shares.basis)
-        return replace(self, shares=inside.with_outside(outside))
+        """The same market with another outside share; all other shares are rescaled."""
+        shares = self.shares.in_market().with_outside(outside)
+        return replace(self, shares=shares, market_elasticity=None)
+
+    @property
+    def average_price(self) -> float:
+        """Average price per unit sold in the market, other sellers included."""
+        s = self.within().as_basis(ShareBasis.QUANTITY).shares
+        listed = float(s.values @ self.prices)
+        if s.others is None:
+            return listed
+        price = listed / float(s.values.sum()) if self.others_price is None else self.others_price
+        return listed + s.others * price
 
     def quantities(self) -> FloatArray:
         """Units sold of each inside product at pre-merger prices."""
         s = self.shares
+        sales = 1.0 if self.revenue is None else self.revenue
+        v = s.within_values()
         if s.basis is ShareBasis.QUANTITY:
-            qs = s.within_values()
-            total = 1.0 if self.revenue is None else self.revenue / float(self.prices @ qs)
-            return total * qs
-        rs = s.within_values()
-        scale = 1.0 if self.revenue is None else self.revenue
-        return scale * rs / self.prices
+            return sales / float(self.prices @ v) * v
+        return sales * v / self.prices
 
     @property
     def inside_revenue(self) -> float:
-        """Total sales value of the inside products at pre-merger prices."""
+        """Total sales value of the listed products at pre-merger prices."""
         return float(self.prices @ self.quantities())

@@ -220,6 +220,7 @@ def _is_finite_solution(
     return bool(np.max(np.abs(step) / p) < 1e-3)
 
 
+@np.errstate(divide="ignore", over="ignore", invalid="ignore")
 def solve_bertrand(
     demand: Demand,
     costs: FloatArray,
@@ -244,7 +245,8 @@ def solve_bertrand(
     ------
     EquilibriumNotFound
         If no start produced a solution below the gate. ``diagnostics`` lists the
-        residual reached from each start and by which method.
+        residual reached from each start and by which method; ``withdrawn`` in it lists the
+        products that would have negative sales, if that is the reason.
     """
     omega = _omega(ownership)
     costs = np.asarray(costs, dtype=float)
@@ -316,10 +318,18 @@ def solve_bertrand(
             "conditions, because too few customers leave when the merged firm raises prices",
             {"gate": tol, "unbounded": True, "attempts": attempts, "demand": demand.name},
         )
+    withdrawn = demand.withdrawn_products(costs, omega)
+    if withdrawn:
+        names = ", ".join(f"product {i + 1}" for i in withdrawn)
+        raise EquilibriumNotFound(
+            f"corner solution: the first-order conditions of all products hold only with negative "
+            f"sales of {names}",
+            {"gate": tol, "withdrawn": withdrawn, "attempts": attempts, "demand": demand.name},
+        )
     best = min((a["residual"] for a in attempts if isinstance(a["residual"], float)), default=None)
+    reached = f"{best:.1e}" if best is not None and np.isfinite(best) else "none"
     raise EquilibriumNotFound(
-        f"no price vector satisfied the first-order conditions below {tol:g} "
-        f"(best scaled residual {best if best is not None else 'n/a'}); "
-        "the result would not be a Bertrand-Nash equilibrium",
+        f"no price vector satisfied the first-order conditions below {tol:g} (best scaled "
+        f"residual: {reached}); the result would not be a Bertrand-Nash equilibrium",
         {"gate": tol, "best_residual": best, "attempts": attempts, "demand": demand.name},
     )

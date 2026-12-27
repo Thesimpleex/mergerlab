@@ -456,6 +456,36 @@ def test_hypothetical_monopolist_passes_if_any_product_reaches_the_ssnip():
     assert below.price_increase.max() < 0.05 and not below.passes
 
 
+def test_hypothetical_monopolist_test_of_2010_looks_at_products_of_the_merging_firms():
+    """Section 4.1.1: "including at least one product sold by one of the merging firms".
+
+    Large A (45%) and small C (5%) are the candidate market, A and B merge. The monopolist raises
+    the price of C by much more than that of A, checked by direct maximisation.
+    """
+    s, s0, margin = np.array([0.45, 0.20, 0.05, 0.20]), 0.10, 0.30
+    alpha = 1 / (margin * (1 - s[0]))
+    demand = Logit(np.log(s / s0) + alpha, alpha)
+    p = np.ones(4)
+    costs = p - 1 / (alpha * (1 - s))
+
+    def loss(x):
+        q = s / s0 * np.exp(-alpha * (np.array([x[0], 1.0, x[1], 1.0]) - 1))
+        q = q / (1 + q.sum())
+        return -((x[0] - costs[0]) * q[0] + (x[1] - costs[2]) * q[2])
+
+    best = optimize.minimize(
+        loss, [1.0, 1.0], method="Nelder-Mead", options={"xatol": 1e-10, "fatol": 1e-15}
+    ).x
+    ssnip = 0.5 * (best[0] + best[1]) - 1.0
+    any_product = hypothetical_monopolist_test(demand, p, costs, [0, 2], ssnip=ssnip)
+    of_2010 = hypothetical_monopolist_test(demand, p, costs, [0, 2], ssnip=ssnip, merging=[0, 1])
+    np.testing.assert_allclose(1 + any_product.price_increase, best, rtol=1e-6)
+    assert any_product.passes and any_product.max_increase == pytest.approx(best[1] - 1, rel=1e-5)
+    assert not of_2010.passes and of_2010.max_increase == pytest.approx(best[0] - 1, rel=1e-5)
+    with pytest.raises(ValueError, match="product of a merging firm"):
+        hypothetical_monopolist_test(demand, p, costs, [2], merging=[0, 1])
+
+
 def test_hypothetical_monopolist_loss_and_profit_follow_hand_computation():
     demand = Logit(np.array([2.0, 1.5, 1.0]), 1.8, 1.0)
     costs = np.array([0.5, 0.6, 0.55])
