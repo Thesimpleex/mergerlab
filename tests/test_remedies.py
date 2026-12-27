@@ -1,5 +1,7 @@
 """Single-product divestiture evaluation."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -9,6 +11,7 @@ from mergerlab import (
     ModelSpec,
     Ownership,
     Shares,
+    compare_divestitures,
     evaluate_divestitures,
     simulate_one,
 )
@@ -86,3 +89,64 @@ def test_validation():
         evaluate_divestitures(ModelSpec("logit"), mk, mk.ownership)
     with pytest.raises(ValueError, match="from_owners"):
         evaluate_divestitures(ModelSpec("logit"), mk, Ownership(np.eye(5)))
+
+
+def test_the_divested_product_does_not_get_the_mergers_cost_saving():
+    """An efficiency belongs to the merged firm; the buyer inherits the pre-merger cost."""
+    mk = two_by_two_market()
+    post, spec = mk.ownership.merged(["A", "B"]), ModelSpec("logit")
+    report = evaluate_divestitures(spec, mk, post, efficiency=0.10)
+    for option in report.options:
+        o = option.outcome
+        demand, costs = o.calibration.demand, o.calibration.costs.copy()
+        owners = list(post.owners)
+        owners[option.product] = "buyer"
+        ownership = Ownership.from_owners(owners)
+        kept = [i for i in range(mk.n_products) if owners[i] == "A"]
+        costs[kept] *= 0.90
+        # first-order conditions of every firm at the reported prices and these costs
+        p = o.prices_post
+        foc = demand.quantities(p) + (ownership.matrix * demand.jacobian(p).T) @ (p - costs)
+        assert np.max(np.abs(foc) / demand.quantities(p)) < 1e-9
+
+
+def test_compare_divestitures_agrees_with_direct_simulations_of_every_option():
+    mk = replace(two_by_two_market(), outside_price=1.0)
+    post, spec = mk.ownership.merged(["A", "B"]), ModelSpec("logit")
+    specs = [spec, ModelSpec("ces")]
+    report = compare_divestitures(specs, mk, post)
+    w = mk.prices * mk.quantities()
+    for option in report.options:
+        owners = list(post.owners)
+        owners[option.product] = "buyer"
+        ownership = Ownership.from_owners(owners)
+        for s in specs:
+            harm = simulate_one(s, mk, post).consumer_harm
+            direct = simulate_one(s, mk, ownership)
+            assert option.remaining[s.kind] == pytest.approx(direct.consumer_harm / harm, rel=1e-8)
+            idx = list(report.parties)
+            average = float(w[idx] @ direct.price_change[idx] / w[idx].sum())
+            assert option.average_change[s.kind] == pytest.approx(average, abs=1e-10)
+        shares = [
+            sum(mk.shares.values[i] for i in range(mk.n_products) if owners[i] == o)
+            for o in dict.fromkeys(owners)
+        ]
+        assert option.concentration.hhi_post == pytest.approx(1e4 * sum(x * x for x in shares))
+    means = [o.mean_remaining for o in report.options]
+    assert means == sorted(means)
+    for s in specs:
+        best = report.best(s.kind)
+        assert best.remaining[s.kind] == min(o.remaining[s.kind] for o in report.usable)
+
+
+def test_options_that_undo_the_merger_are_marked():
+    mk = Market.build(
+        [1.0, 1.0, 1.0],
+        Shares.total([0.3, 0.3, 0.2], "quantity"),
+        Margins.lerner([0.4, np.nan, np.nan]),
+        ["A", "B", "C"],
+        outside_price=1.0,
+    )
+    report = compare_divestitures([ModelSpec("logit")], mk, mk.ownership.merged(["A", "B"]))
+    assert report.usable == () and report.best("logit") is None
+    assert all(o.undoes_merger for o in report.options)
