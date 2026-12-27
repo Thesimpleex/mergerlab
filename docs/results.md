@@ -46,6 +46,13 @@ Heinz / Beech-Nut (FTC v. H.J. Heinz Co., D.C. Cir. 2001), using the public reve
 
 One input moves at a time, so the bars do not show interactions; the Monte Carlo bands above draw all inputs jointly.
 
+The same analysis in the terminal:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/sensitivity-dark.png">
+  <img alt="Terminal output of mergerlab sensitivity: a tornado of the price effect by assumption and the break-even efficiency by demand form" src="screenshots/sensitivity-light.png" width="900">
+</picture>
+
 **Break-even efficiency.** The uniform marginal-cost saving at which the average price of Heinz and Beech-Nut does not rise is 8.0% under logit and linear, 23.8% under nested logit, 5.7% under CES and 5.9% under PCAIDS. To one decimal it equals the average CMCR, although the two answer different questions. The CMCR is one saving per product (logit: 7.6% for Heinz, 8.4% for Beech-Nut) that leaves every price unchanged. The break-even efficiency is one percentage for both that leaves only their average unchanged: under logit the Heinz price falls by 0.26% and the Beech-Nut price rises by 0.29%. The definitions are compared in [`methodology.md`](methodology.md#break-even-efficiency-and-cmcr).
 
 ## The convention trap

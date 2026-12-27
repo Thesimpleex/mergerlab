@@ -10,7 +10,7 @@ Writes
 * ``docs/animations/demo-{light,dark}.svg``: animated terminal cast of ``mergerlab demo``,
 * ``docs/animations/solver_iteration-{light,dark}.gif``: Exhibit 4, the textbook iteration
   against the Morrow-Skerlos fixed point on the pyblp nested-logit scenario,
-* ``docs/screenshots/{quick,sensitivity,solver_gate}-{light,dark}.png``: terminal screenshots,
+* ``docs/screenshots/{sensitivity,solver_gate}-{light,dark}.png``: terminal screenshots,
 * ``docs/examples/heinz_beech_nut_memo.html`` and ``docs/screenshots/memo-summary-light.png``: the
   merger memo and its first page.
 """
@@ -18,7 +18,6 @@ Writes
 from __future__ import annotations
 
 import json
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -38,7 +37,6 @@ from screenshots import report_screenshot, terminal_screenshot  # noqa: E402
 from mergerlab.viz import end_label, exhibit, style  # noqa: E402
 
 CASE = "examples/heinz_beech_nut.toml"
-QUICK = "quick --shares 30 25 20 15 --merge 1 2 --margin 40"
 MEMO = ROOT / "docs" / "examples" / "heinz_beech_nut_memo.html"
 RESULTS = ROOT / "docs" / "results.json"
 COLUMNS = 122
@@ -109,19 +107,15 @@ def terminal_shots() -> None:
             columns=118,
             cwd=ROOT,
         )
-        for name, args, columns in (
-            ("quick", shlex.split(QUICK), 112),
-            ("sensitivity", ["sensitivity", CASE], 124),
-        ):
-            terminal_screenshot(
-                _cli(*args),
-                out / f"{name}-{theme}.png",
-                title="mergerlab",
-                display_command=f"mergerlab {shlex.join(args).replace(CASE, 'heinz.toml')}",
-                theme=theme,
-                columns=columns,
-                cwd=ROOT,
-            )
+        terminal_screenshot(
+            _cli("sensitivity", CASE),
+            out / f"sensitivity-{theme}.png",
+            title="mergerlab",
+            display_command="mergerlab sensitivity heinz.toml",
+            theme=theme,
+            columns=124,
+            cwd=ROOT,
+        )
 
 
 def memo_shot() -> None:
