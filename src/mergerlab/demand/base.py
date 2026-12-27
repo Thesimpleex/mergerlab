@@ -34,6 +34,10 @@ class Demand(ABC):
     @abstractmethod
     def jacobian(self, p: FloatArray) -> FloatArray: ...
 
+    def quantities_and_jacobian(self, p: FloatArray) -> tuple[FloatArray, FloatArray]:
+        """Both at once; systems that share work between the two override this."""
+        return self.quantities(p), self.jacobian(p)
+
     @abstractmethod
     def consumer_surplus(self, p: FloatArray) -> float:
         """Consumer surplus in currency units, defined up to a constant.

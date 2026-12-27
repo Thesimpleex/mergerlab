@@ -63,14 +63,13 @@ class PCAIDS(Demand):
         return self.group_expenditure(p) * self.revenue_shares(p) / p
 
     def jacobian(self, p: FloatArray) -> FloatArray:
+        return self.quantities_and_jacobian(p)[1]
+
+    def quantities_and_jacobian(self, p: FloatArray) -> tuple[FloatArray, FloatArray]:
         w = self.revenue_shares(p)
-        q = self.quantities(p)
-        eps = (
-            self.slopes / w[:, None]
-            + (self.market_elasticity + 1.0) * np.ones((p.size, 1)) * w[None, :]
-            - np.eye(p.size)
-        )
-        return q[:, None] * eps / p[None, :]
+        q = self.group_expenditure(p) * w / p
+        eps = self.slopes / w[:, None] + (self.market_elasticity + 1.0) * w - np.eye(p.size)
+        return q, q[:, None] * eps / p
 
     def is_valid(self, p: FloatArray) -> bool:
         p = np.asarray(p)

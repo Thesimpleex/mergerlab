@@ -18,7 +18,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import numpy as np
-from scipy import optimize
 
 from .errors import CalibrationError, EquilibriumNotFound
 from .units import FloatArray, Ownership
@@ -40,6 +39,8 @@ __all__ = [
 
 DEFAULT_GATE = 1e-10
 _COMPLEX_STEP = 1e-30
+_ZETA_SWITCH = 1e-4  # relative price change at which the fixed point hands over to Newton
+_CHORD_RATE = 1e-2  # residual reduction per step that justifies keeping an old Jacobian
 
 
 @dataclass(frozen=True)
@@ -61,8 +62,7 @@ def _omega(ownership: Ownership | FloatArray) -> FloatArray:
 
 def foc(demand: Demand, p: FloatArray, costs: FloatArray, omega: FloatArray) -> FloatArray:
     """First-order conditions ``q + (Omega * J') (p - c)`` (complex-safe)."""
-    q = demand.quantities(p)
-    jac = demand.jacobian(p)
+    q, jac = demand.quantities_and_jacobian(p)
     return q + (omega * jac.T) @ (p - costs)
 
 
@@ -101,8 +101,8 @@ def recover_costs(demand: Demand, p: FloatArray, ownership: Ownership | FloatArr
 
     Raises :class:`CalibrationError` if the implied margins are not in (0, 1).
     """
-    q = demand.quantities(p)
-    delta = markup_matrix(demand, p, ownership)
+    q, jac = demand.quantities_and_jacobian(p)
+    delta = _omega(ownership) * jac.T
     try:
         markup = -np.linalg.solve(delta, q)
     except np.linalg.LinAlgError as exc:
@@ -124,12 +124,18 @@ def recover_costs(demand: Demand, p: FloatArray, ownership: Ownership | FloatArr
 
 
 def _zeta_iterate(
-    demand: Demand, p: FloatArray, costs: FloatArray, omega: FloatArray, max_iter: int
+    demand: Demand,
+    p: FloatArray,
+    costs: FloatArray,
+    omega: FloatArray,
+    max_iter: int,
+    tol: float = 1e-13,
 ) -> tuple[FloatArray, int]:
     """Morrow-Skerlos (2011) markup fixed point.
 
     With ``J = Gamma - diag(lam)`` the first-order condition rearranges to
-    ``p = c + [q + (Omega * Gamma') (p - c)] / lam``, iterated here.
+    ``p = c + [q + (Omega * Gamma') (p - c)] / lam``, iterated here until the largest
+    relative price change is below ``tol``.
     """
     for it in range(1, max_iter + 1):
         lam, gamma = demand.zeta_terms(p)
@@ -137,7 +143,7 @@ def _zeta_iterate(
         p_new = costs + (q + (omega * gamma.T) @ (p - costs)) / lam
         if not np.all(np.isfinite(p_new)) or np.any(p_new <= 0):
             return p, it
-        if np.max(np.abs(p_new - p) / p) < 1e-13:
+        if np.max(np.abs(p_new - p) / p) < tol:
             return p_new, it
         p = p_new
     return p, max_iter
@@ -151,37 +157,49 @@ def _newton(
     tol: float,
     max_iter: int = 80,
 ) -> tuple[FloatArray, float, int]:
-    """Damped Newton iteration on ``F(p) = 0`` with an exact complex-step Jacobian."""
+    """Damped Newton iteration on ``F(p) = 0`` with an exact complex-step Jacobian.
 
-    def merit(x: FloatArray) -> float:
+    A Jacobian is reused for the next step as long as each step cuts the residual by a factor
+    of ``1 / _CHORD_RATE``; otherwise it is evaluated afresh at the current prices.
+    """
+
+    def evaluate(x: FloatArray) -> tuple[FloatArray, float]:
         if not demand.is_valid(x):
-            return np.inf
-        q = demand.quantities(x)
-        return float(np.max(np.abs(foc(demand, x, costs, omega)) / q))
+            return x, np.inf
+        q, jac = demand.quantities_and_jacobian(x)
+        f = q + (omega * jac.T) @ (x - costs)
+        return f, float(np.max(np.abs(f) / q))
 
-    r = merit(p)
+    f, r = evaluate(p)
     iterations = 0
+    jac: FloatArray | None = None
     while iterations < max_iter:
         if r < tol * 1e-3:
             break
         iterations += 1
-        jac = foc_jacobian(demand, p, costs, omega)
-        f = foc(demand, p, costs, omega)
+        reused = jac is not None
+        if jac is None:
+            jac = foc_jacobian(demand, p, costs, omega)
         try:
             step = -np.linalg.solve(jac, f)
         except np.linalg.LinAlgError:
             break
         lam = 1.0
         improved = False
-        for _ in range(40):
+        for _ in range(1 if reused else 40):
             cand = p + lam * step
-            r_new = merit(cand)
+            f_new, r_new = evaluate(cand)
             if r_new < r:
-                p, r, improved = cand, r_new, True
+                fast = r_new < _CHORD_RATE * r
+                p, f, r, improved = cand, f_new, r_new, True
+                if not fast:
+                    jac = None
                 break
             lam *= 0.5
         if not improved:
-            break
+            if not reused:
+                break
+            jac = None
     return p, r, iterations
 
 
@@ -198,10 +216,10 @@ def solve_bertrand(
     """Solve the Bertrand-Nash first-order conditions and enforce the residual gate.
 
     Strategy: for each start (the supplied one first, then perturbations of it) run
-    the Morrow-Skerlos markup fixed point when the demand system supports it, polish
-    with damped Newton steps using an exact Jacobian, and fall back to a hybrid
-    Powell solver. A candidate is accepted only if ``max_j |F_j| / q_j < tol`` and the
-    prices lie where the demand system is valid.
+    the Morrow-Skerlos markup fixed point, when the demand system supports it, until
+    prices settle to four digits; polish with damped Newton steps using an exact Jacobian;
+    fall back to a hybrid Powell solver. A candidate is accepted only if
+    ``max_j |F_j| / q_j < tol`` and the prices lie where the demand system is valid.
 
     Raises
     ------
@@ -232,7 +250,7 @@ def solve_bertrand(
         total_iter = 0
         method = "newton"
         if demand.supports_zeta:
-            p, n_zeta = _zeta_iterate(demand, p, costs, omega, zeta_iterations)
+            p, n_zeta = _zeta_iterate(demand, p, costs, omega, zeta_iterations, _ZETA_SWITCH)
             total_iter += n_zeta
             method = "zeta+newton"
             if not demand.is_valid(p):
@@ -242,6 +260,8 @@ def solve_bertrand(
         attempts.append({"start": idx, "method": method, "residual": r})
         if r < tol:
             return Equilibrium(p, demand.quantities(p), r, method, total_iter, idx + 1, attempts)
+
+        from scipy import optimize
 
         def fun(x: FloatArray) -> FloatArray:
             q = demand.quantities(x)

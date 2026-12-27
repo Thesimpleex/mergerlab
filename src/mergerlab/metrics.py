@@ -8,7 +8,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .demand.base import Demand
-from .supply import _omega, foc, markup_matrix, solve_bertrand
+from .supply import _omega, foc, solve_bertrand
 from .units import Diversion, DiversionBasis, FloatArray, Margins, Ownership, check_prices
 
 # --------------------------------------------------------------------------- GUPPI / UPP
@@ -235,8 +235,8 @@ def cmcr_from_demand(
 
     ``c' = p + (Omega_post * J')^{-1} q``; the reduction is ``c - c'``.
     """
-    q = demand.quantities(p)
-    c_new = p + np.linalg.solve(markup_matrix(demand, p, post), q)
+    q, jac = demand.quantities_and_jacobian(p)
+    c_new = p + np.linalg.solve(post.matrix * jac.T, q)
     level = costs - c_new
     return CMCR(level / costs, level, c_new)
 
@@ -306,6 +306,10 @@ class _Restricted(Demand):
 
     def jacobian(self, p: FloatArray) -> FloatArray:
         return self.base.jacobian(self._embed(p))[np.ix_(self.idx, self.idx)]
+
+    def quantities_and_jacobian(self, p: FloatArray) -> tuple[FloatArray, FloatArray]:
+        q, jac = self.base.quantities_and_jacobian(self._embed(p))
+        return q[self.idx], jac[np.ix_(self.idx, self.idx)]
 
     def consumer_surplus(self, p: FloatArray) -> float:
         return self.base.consumer_surplus(self._embed(p))

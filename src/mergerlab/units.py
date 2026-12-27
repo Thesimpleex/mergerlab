@@ -517,6 +517,12 @@ class Ownership:
     def is_binary(self) -> bool:
         return bool(np.all((self.matrix == 0) | (self.matrix == 1)))
 
+    @property
+    def is_partition(self) -> bool:
+        """Whether every product has exactly one owner (binary, symmetric and transitive)."""
+        m = self.matrix
+        return self.is_binary and bool(np.all(m == m.T) and np.all((m @ m > 0) == (m > 0)))
+
     def merged(self, parties: Iterable[str]) -> Ownership:
         """Ownership after the listed owners combine (requires owner labels)."""
         if self.owners is None:

@@ -95,6 +95,10 @@ class NestedLogit(Demand):
         lam, gamma = self.zeta_terms(p)
         return gamma - np.diag(lam)
 
+    def quantities_and_jacobian(self, p: FloatArray) -> tuple[FloatArray, FloatArray]:
+        lam, gamma = self.zeta_terms(p)
+        return lam * ((1.0 - self.sigma) / self.alpha), gamma - np.diag(lam)
+
     def consumer_surplus(self, p: FloatArray) -> float:
         """``(M / alpha) ln(1 + sum_g D_g^(1-sigma))``: McFadden's inclusive value."""
         _, _, i_g = self._parts(p)

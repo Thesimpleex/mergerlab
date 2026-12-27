@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import numpy as np
-from scipy import optimize
 
 from ..errors import CalibrationError
 from ..market import Market
@@ -45,8 +44,12 @@ class Logit(Demand):
         return self.market_size * self.shares(p)
 
     def jacobian(self, p: FloatArray) -> FloatArray:
+        return self.quantities_and_jacobian(p)[1]
+
+    def quantities_and_jacobian(self, p: FloatArray) -> tuple[FloatArray, FloatArray]:
         s = self.shares(p)
-        return self.market_size * self.alpha * (np.outer(s, s) - np.diag(s))
+        jac = self.market_size * self.alpha * (s[:, None] * s - np.diag(s))
+        return self.market_size * s, jac
 
     def zeta_terms(self, p: FloatArray) -> tuple[FloatArray, FloatArray]:
         s = self.shares(p)
@@ -126,6 +129,8 @@ def calibrate_logit_alm(
         or if the implied outside share lies outside ``outside_bounds`` (near 0 or near
         1 the model is not identified and a silent answer would be arbitrary).
     """
+    from scipy import optimize
+
     market.shares.require(ShareBasis.QUANTITY, False, "logit ALM")
     s_in = market.shares.values
     omega = market.ownership.matrix

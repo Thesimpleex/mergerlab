@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import numpy as np
-from scipy import optimize
 
 from ..errors import CalibrationError
 from ..market import Market
@@ -56,10 +55,13 @@ class CES(Demand):
         return self.income * self.revenue_shares(p) / p
 
     def jacobian(self, p: FloatArray) -> FloatArray:
-        q = self.quantities(p)
+        return self.quantities_and_jacobian(p)[1]
+
+    def quantities_and_jacobian(self, p: FloatArray) -> tuple[FloatArray, FloatArray]:
         w = self.revenue_shares(p)
-        eps = (self.sigma - 1.0) * np.ones((p.size, 1)) * w[None, :] - self.sigma * np.eye(p.size)
-        return q[:, None] * eps / p[None, :]
+        q = self.income * w / p
+        eps = (self.sigma - 1.0) * w - self.sigma * np.eye(p.size)
+        return q, q[:, None] * eps / p
 
     def consumer_surplus(self, p: FloatArray) -> float:
         """Money-metric welfare ``-Y (w_0(p)/w_0(p_ref))^(1/(sigma-1))``.
@@ -85,12 +87,76 @@ def _implied_margins(sigma: float, w: FloatArray, p: FloatArray, omega: FloatArr
     return markup / p
 
 
+_LOG_SIGMA_BOUNDS = (-14.0, 10.0)
+
+
+def _sigma_from_margins(
+    margins: FloatArray, firm_shares: FloatArray, tol: float = 1e-15
+) -> float | None:
+    """Elasticity of substitution that fits Lerner margins under block ownership.
+
+    A firm with revenue share ``W`` sets the common margin ``1 / (sigma (1 - W) + W)`` on all
+    its products, so one margin gives ``sigma = (1 / m - W) / (1 - W)``. With several margins
+    the least-squares ``sigma`` lies between the smallest and the largest of these values; the
+    derivative of the sum of squares is non-positive at the first and non-negative at the
+    second, which brackets the root found here by safeguarded secant and bisection steps.
+    """
+    single = (1.0 / margins - firm_shares) / (1.0 - firm_shares)
+    lo, hi = float(np.min(single)), float(np.max(single))
+    if not (np.isfinite(lo) and np.isfinite(hi) and lo > 1.0):
+        return None
+    if hi - lo <= tol * hi:
+        return 0.5 * (lo + hi)
+    slope = 1.0 - firm_shares
+
+    def gradient(sigma: float) -> float:
+        fitted = 1.0 / (sigma * slope + firm_shares)
+        return -float(np.sum((fitted - margins) * fitted**2 * slope))
+
+    f_lo, f_hi = gradient(lo), gradient(hi)
+    for k in range(200):
+        x = 0.5 * (lo + hi)
+        if k % 3 and f_hi != f_lo:
+            secant = hi - f_hi * (hi - lo) / (f_hi - f_lo)
+            x = secant if lo < secant < hi else x
+        f = gradient(x)
+        if f == 0.0:
+            return x
+        if f < 0:
+            lo, f_lo = x, f
+        else:
+            hi, f_hi = x, f
+        if hi - lo <= tol * hi:
+            break
+    return 0.5 * (lo + hi)
+
+
+def _sigma_by_least_squares(
+    market: Market, w: FloatArray, m_obs: FloatArray, known: np.ndarray
+) -> float:
+    """``sigma`` for fractional ownership, where margins have no closed form."""
+    from scipy import optimize
+
+    p, omega = market.prices, market.ownership.matrix
+
+    def resid(t: FloatArray) -> FloatArray:
+        m = _implied_margins(1.0 + float(np.exp(t[0])), w, p, omega)
+        r = (m - m_obs)[known]
+        return np.where(np.isfinite(r), r, 1e3)
+
+    lo, hi = _LOG_SIGMA_BOUNDS
+    sol = optimize.least_squares(
+        resid, np.array([0.0]), bounds=([lo], [hi]), xtol=1e-15, ftol=1e-15, gtol=1e-15
+    )
+    return 1.0 + float(np.exp(sol.x[0]))
+
+
 def calibrate_ces(market: Market) -> Calibration:
     """CES with known outside share; ``sigma`` from the margins.
 
     Needs revenue shares of a market with an outside good and at least one Lerner
     margin. The Bertrand conditions make every margin a decreasing function of
-    ``sigma`` (for one single-product firm ``m = 1 / (sigma - (sigma - 1) w)``); with
+    ``sigma`` (for a firm with revenue share ``W``, ``m = 1 / (sigma - (sigma - 1) W)``); with
     several margins ``sigma`` is the least-squares fit on Lerner margins.
     """
     market.shares.require(ShareBasis.REVENUE, True, "CES")
@@ -102,17 +168,13 @@ def calibrate_ces(market: Market) -> Calibration:
     known = np.isfinite(m_obs)
     if not known.any():
         raise CalibrationError("at least one margin is required to calibrate sigma")
-
-    def resid(t: FloatArray) -> FloatArray:
-        m = _implied_margins(1.0 + float(np.exp(t[0])), w, p, omega)
-        r = (m - m_obs)[known]
-        return np.where(np.isfinite(r), r, 1e3)
-
-    sol = optimize.least_squares(
-        resid, np.array([0.0]), bounds=([-14.0], [10.0]), xtol=1e-15, ftol=1e-15, gtol=1e-15
-    )
-    sigma = 1.0 + float(np.exp(sol.x[0]))
-    if sol.x[0] <= -13.9 or sol.x[0] >= 9.9:
+    if market.ownership.is_partition:
+        fit = _sigma_from_margins(m_obs[known], (omega @ w)[known])
+        sigma = float("nan") if fit is None else fit
+    else:
+        sigma = _sigma_by_least_squares(market, w, m_obs, known)
+    lo, hi = _LOG_SIGMA_BOUNDS
+    if not lo + 0.1 < (np.log(sigma - 1.0) if sigma > 1.0 else -np.inf) < hi - 0.1:
         raise CalibrationError(
             f"margins imply an elasticity of substitution at the search boundary ({sigma:.4g}); "
             "they are not compatible with CES demand and these shares"
