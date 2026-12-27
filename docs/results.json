@@ -1230,10 +1230,10 @@
  },
  "runtime_seconds": {
   "convention_trap": 0.0,
-  "demand_forms": 1.3,
+  "demand_forms": 1.4,
   "sensitivity": 0.2,
-  "solver_gate": 24.6,
-  "miller_reproduction": 1.8,
+  "solver_gate": 30.0,
+  "miller_reproduction": 2.6,
   "koh_first_order": 0.0,
   "divestiture": 0.0,
   "oracles": 0.0

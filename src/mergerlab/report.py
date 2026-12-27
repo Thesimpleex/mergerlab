@@ -16,7 +16,7 @@ from .case import Analysis, Case
 from .formatting import amount, money, pct, points
 from .sensitivity import SensitivityReport, SensitivityRow, case_sensitivity
 from .summary import ModelRow, Summary, summarize
-from .terminal import end_notes, input_value, nice_ticks
+from .terminal import IMPOSSIBLE, end_notes, input_value, nice_ticks
 
 _CSS = """
 :root { --ink:#111111; --ink2:#3d3d3d; --muted:#6b6b6b; --grid:#e8e8e8; --rule:#d9d9d9;
@@ -675,7 +675,8 @@ def _synergy_section(an: Analysis, s: Summary) -> str:
         f"<tbody>{''.join(body)}</tbody></table>"
         "<p class='note'>Synergies are the sum of the per-unit cost reductions times the "
         "pre-merger quantities of the merging products. They must be merger-specific, verifiable "
-        "and pass through to marginal cost to count; this memo takes no view on that.</p></section>"
+        "and pass through to marginal cost to count; this memo takes no view on that."
+        f"{IMPOSSIBLE if s.cmcr_range and s.cmcr_range[1] >= 1 else ''}</p></section>"
     )
 
 

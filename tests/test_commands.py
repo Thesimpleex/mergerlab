@@ -316,3 +316,16 @@ def test_json_option_may_stand_before_the_case_file(run):
     code, out, _ = run("simulate --draws 0 --json case.toml")
     assert code == 0 and json.loads(out)["command"] == "simulate"
     assert Path("case.toml").read_text() == bundled_case_text("starter")
+
+
+def test_a_saving_above_one_hundred_percent_is_called_impossible(run):
+    _, out, _ = run("quick --shares 30 25 20 15 --merge 1 2 --margin 95")
+    assert "to above 100%" in out and "cannot be achieved" in out
+    assert "cannot be achieved" not in run(QUICK)[1]
+
+
+def test_a_merger_to_monopoly_reports_that_pcaids_has_no_finite_equilibrium(run):
+    code, out, _ = run("quick --shares 50 45 --merge 1 2 --margin 5")
+    assert code == 0 and "PCAIDS: solver failed. prices rise without bound" in out
+    code, out, err = run("quick --shares 60 40 --merge 1 2 --margin 30")
+    assert code == 1 and "no demand form could be calibrated and solved" in err

@@ -57,7 +57,7 @@ Also the output of `demo`.
 - `forms[].price_band.p05`, `forms[].price_band.p50`, `forms[].price_band.p95`: quantiles of the
   average over the Monte Carlo draws
 - `forms[].cmcr_average`, `forms[].cmcr.{name}`: compensating marginal cost reduction, as a share of
-  marginal cost
+  marginal cost; a value of one or more means that no cost saving keeps prices flat
 - `forms[].cmcr_band.p05`, `forms[].cmcr_band.p50`, `forms[].cmcr_band.p95`
 - `forms[].synergies`, `forms[].synergies_share_of_sales`: the CMCR as an amount
 - `forms[].consumer_harm`, `forms[].consumer_harm_share_of_sales`: compensating variation

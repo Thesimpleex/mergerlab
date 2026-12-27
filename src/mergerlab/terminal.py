@@ -23,6 +23,7 @@ from .supply import DEFAULT_GATE
 
 _MIN_PIPED_WIDTH = 120
 _WIDE = 104  # columns from which the tornado puts every row on one line
+IMPOSSIBLE = " A CMCR of 100% or more cannot be achieved: no cost saving keeps prices flat."
 _CUT = "\u00d7"  # marks an end of a range that cannot be calibrated
 
 STATUS_STYLE = {
@@ -132,6 +133,8 @@ def _answer(console: Console, an: Analysis, s: Summary) -> None:
         lo, hi = pct(r[0], signed=signed), pct(r[1], signed=signed)
         return lo if lo == hi else f"{lo} to {hi}"
 
+    low = s.cmcr_range[0]
+    above = f"{pct(low, signed=False)} to above 100%" if low < 1 else "none, it would exceed 100%"
     forms = [r.label for r in s.rows if r.status == "ok"]
     basis = f" across {len(forms)} demand forms" if len(forms) > 1 else f" under {forms[0]} demand"
     names = _join([an.case.market.labels[i] for i in an.simulation.parties])
@@ -140,7 +143,7 @@ def _answer(console: Console, an: Analysis, s: Summary) -> None:
             f"Average price change of {names}: ",
             (span(s.point_range, True), "bold red"),
             f"{basis}. Marginal-cost saving that keeps prices flat: ",
-            (span(s.cmcr_range, False), "bold"),
+            (span(s.cmcr_range, False) if s.cmcr_range[1] < 1 else above, "bold"),
             ".",
         )
     )
@@ -182,7 +185,8 @@ def _effects_table(console: Console, an: Analysis, s: Summary, notes: bool = Tru
     console.print(
         Text(
             "CMCR: compensating marginal cost reduction, the saving on each merging product that "
-            "would keep all prices flat. Synergies: the same as an amount.",
+            "would keep all prices flat. Synergies: the same as an amount."
+            + (IMPOSSIBLE if s.cmcr_range is not None and s.cmcr_range[1] >= 1 else ""),
             style="dim",
         )
     )
@@ -714,7 +718,7 @@ def render_start(console: Console) -> None:
     then = [
         ("mergerlab simulate my_case.toml --report memo.html", "price effects, with a memo"),
         ("mergerlab sensitivity my_case.toml", "which assumption drives the answer"),
-        ("mergerlab remedies my_case.toml", "which brand to divest"),
+        ("mergerlab remedies my_case.toml", "firms with several brands: which one to divest"),
         ("mergerlab screen --shares 30 25 20 15 --merge 1 2", "guideline screens only"),
     ]
     width = max(len(c) for c, _ in first + then)
