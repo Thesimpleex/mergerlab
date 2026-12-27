@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from helpers import naive_fixed_point, random_logit_market
+from mergerlab import Margins, Market, ModelSpec, Shares, simulate_one
 from mergerlab.demand import Linear, Logit, NestedLogit, calibrate_logit
 from mergerlab.errors import CalibrationError, EquilibriumNotFound
 from mergerlab.supply import (
@@ -224,3 +225,38 @@ def test_zeta_step_fixes_the_equilibrium_only_with_the_transposed_gamma():
     assert scaled_residual(demand, expected, costs, omega) < 1e-13
     p, _ = _zeta_iterate(demand, expected, costs, omega, 1)
     np.testing.assert_allclose(p, expected, rtol=1e-12)
+
+
+def _pcaids_duopoly_merger(shares, market_elasticity):
+    n = len(shares)
+    mk = Market.build(
+        np.ones(n),
+        Shares.within(shares, "revenue"),
+        Margins.lerner([0.3] + [np.nan] * (n - 1)),
+        [f"F{i}" for i in range(n)],
+    )
+    post = mk.ownership.merged(["F0", "F1"])
+    return simulate_one(ModelSpec("pcaids", market_elasticity=market_elasticity), mk, post)
+
+
+def test_prices_without_bound_are_a_failure_and_not_an_equilibrium():
+    """A monopolist facing a unit-elastic market has no finite optimal price."""
+    out = _pcaids_duopoly_merger([0.5263, 0.4737], -1.0)
+    assert out.status == "solver_failed" and "without bound" in out.message
+
+
+@pytest.mark.parametrize("shares", [[0.5263, 0.4737], [0.52, 0.47, 0.01]])
+def test_large_but_finite_price_effects_are_still_accepted(shares):
+    """Slightly more elastic demand, or a fringe of 1%, gives a finite if extreme equilibrium."""
+    out = _pcaids_duopoly_merger(shares, -1.0 if len(shares) == 3 else -1.05)
+    assert out.ok and out.price_change[0] > 9.0
+    assert out.residual < 1e-10
+
+
+def test_monopoly_price_under_constant_market_elasticity_matches_the_inverse_elasticity_rule():
+    """A merger to monopoly restores the Lerner rule: revenue-weighted margin 1 / 1.25."""
+    out = _pcaids_duopoly_merger([0.5263, 0.4737], -1.25)
+    cal = out.calibration
+    p = out.prices_post
+    q = cal.demand.quantities(p)
+    assert float((p - cal.costs) @ q / (p @ q)) == pytest.approx(1 / 1.25, rel=1e-9)

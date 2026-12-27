@@ -39,6 +39,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Corrected
 
+- If the merged firm serves the whole market and market demand is unit elastic, no finite post-merger
+  price exists. The solver accepted a point on the way to infinity, because the scaled residual tends
+  to zero there: for two PCAIDS firms with 52.6 and 47.4% and a 30% margin 0.1.0 reported a price
+  increase of about 1e15%. This is now a solver failure with the reason. Published results are not
+  affected.
 - `evaluate_divestitures` with an efficiency above zero also applied the merger's cost saving to the
   divested product, although the buyer is documented to inherit its pre-merger cost. The remaining
   harm was understated and the ranking could change. In the bundled multi-product example under logit

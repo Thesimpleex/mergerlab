@@ -84,6 +84,11 @@ Newton steps with an exact complex-step Jacobian, then a hybrid Powell solver, o
 starting points. The textbook iteration $p \leftarrow c - (\Omega \circ J^{\top})^{-1} q$ is not a
 contraction in general; see section 8.
 
+The residual alone does not exclude prices that rise without bound. A firm that serves a whole
+market with unit-elastic demand earns the same revenue at every price and saves cost by selling less, so
+$F_j/q_j \to 0$ as $p \to \infty$ although no equilibrium exists. A candidate more than ten times above
+the starting prices is therefore accepted only if a further Newton step leaves it in place.
+
 **Zeta decomposition.** For logit-type demand the Jacobian splits as $J = \Gamma - \operatorname{diag}(\lambda)$
 with $\lambda_j > 0$, and the first-order condition rearranges to
 

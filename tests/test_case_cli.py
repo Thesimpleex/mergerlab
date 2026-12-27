@@ -276,7 +276,8 @@ def test_empty_model_list_is_a_case_error():
 def test_pcaids_anchor_is_reported_not_silently_defaulted():
     data = minimal()
     data["products"][0]["margin"] = 0.4
-    data["models"] = {"include": ["pcaids"]}
+    # A and B are the whole market: at an elasticity of -1 there is no finite merger price
+    data["models"] = {"include": ["pcaids"], "pcaids": {"market_elasticity": -1.5}}
     out = analyze(parse_case(data), draws=0).simulation.outcomes[0]
     assert out.ok and out.calibration is not None
     assert any(note.startswith("anchored on A") for note in out.calibration.notes)

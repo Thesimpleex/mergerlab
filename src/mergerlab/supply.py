@@ -41,6 +41,7 @@ DEFAULT_GATE = 1e-10
 _COMPLEX_STEP = 1e-30
 _ZETA_SWITCH = 1e-4  # relative price change at which the fixed point hands over to Newton
 _CHORD_RATE = 1e-2  # residual reduction per step that justifies keeping an old Jacobian
+_FAR = 10.0  # price ratio to the start above which a solution is checked for divergence
 
 
 @dataclass(frozen=True)
@@ -204,6 +205,21 @@ def _newton(
     return p, r, iterations
 
 
+def _is_finite_solution(
+    demand: Demand, p: FloatArray, costs: FloatArray, omega: FloatArray, start: FloatArray
+) -> bool:
+    """Whether ``p`` is an equilibrium rather than a point on a path to infinite prices.
+
+    A monopolist of a market with unit-elastic demand earns the same revenue at every price and
+    saves cost by selling less, so ``F_j / q_j`` tends to zero as prices grow. There the Newton
+    step stays of the order of the prices themselves, while at a solution it is negligible.
+    """
+    if np.max(p / start) <= _FAR:
+        return True
+    step = np.linalg.solve(foc_jacobian(demand, p, costs, omega), foc(demand, p, costs, omega))
+    return bool(np.max(np.abs(step) / p) < 1e-3)
+
+
 def solve_bertrand(
     demand: Demand,
     costs: FloatArray,
@@ -221,6 +237,8 @@ def solve_bertrand(
     prices settle to four digits; polish with damped Newton steps using an exact Jacobian;
     fall back to a hybrid Powell solver. A candidate is accepted only if
     ``max_j |F_j| / q_j < tol`` and the prices lie where the demand system is valid.
+    Candidates far above the start must also be a fixed point of a Newton step: if prices can
+    rise without bound, the residual tends to zero although no equilibrium exists.
 
     Raises
     ------
@@ -243,6 +261,7 @@ def solve_bertrand(
         starts.extend(np.asarray(s, dtype=float) for s in extra_starts)
 
     attempts: list[dict[str, object]] = []
+    unbounded = False
     for idx, p0 in enumerate(starts):
         if not demand.is_valid(p0):
             attempts.append({"start": idx, "method": "skipped", "residual": None})
@@ -260,7 +279,11 @@ def solve_bertrand(
         total_iter += n_newton
         attempts.append({"start": idx, "method": method, "residual": r})
         if r < tol:
-            return Equilibrium(p, demand.quantities(p), r, method, total_iter, idx + 1, attempts)
+            if _is_finite_solution(demand, p, costs, omega, p0):
+                q = demand.quantities(p)
+                return Equilibrium(p, q, r, method, total_iter, idx + 1, attempts)
+            unbounded = True
+            continue
 
         from scipy import optimize
 
@@ -280,10 +303,19 @@ def solve_bertrand(
         )
         attempts.append({"start": idx, "method": "hybr+newton", "residual": r2})
         if r2 < tol:
+            if not _is_finite_solution(demand, cand, costs, omega, p0):
+                unbounded = True
+                continue
             return Equilibrium(
                 cand, demand.quantities(cand), r2, "hybr+newton", total_iter, idx + 1, attempts
             )
 
+    if unbounded:
+        raise EquilibriumNotFound(
+            "prices rise without bound: no finite price vector satisfies the first-order "
+            "conditions, because too few customers leave when the merged firm raises prices",
+            {"gate": tol, "unbounded": True, "attempts": attempts, "demand": demand.name},
+        )
     best = min((a["residual"] for a in attempts if isinstance(a["residual"], float)), default=None)
     raise EquilibriumNotFound(
         f"no price vector satisfied the first-order conditions below {tol:g} "
