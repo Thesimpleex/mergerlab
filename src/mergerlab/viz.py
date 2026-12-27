@@ -19,7 +19,6 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 from cycler import cycler
 from matplotlib.axes import Axes
-from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 
@@ -64,25 +63,6 @@ FONT = ["Helvetica Neue", "Helvetica", "DejaVu Sans"]
 _LEFT, _RIGHT = 0.30, 0.30
 _KICKER_H, _TITLE_LINE_H, _SUBTITLE_H, _GAP = 0.26, 0.30, 0.26, 0.16
 _SOURCE_H = 0.42
-
-
-def sequential_cmap(theme: str = "light") -> LinearSegmentedColormap:
-    """Single-hue magnitude map from the surface to the accent red."""
-    p = THEMES[theme]
-    stops = (
-        p["surface"],
-        p["accent_soft"],
-        p["accent"],
-        "#6E0918" if theme == "light" else "#FFB3BB",
-    )
-    return LinearSegmentedColormap.from_list(f"seq-{theme}", stops)
-
-
-def diverging_cmap(theme: str = "light") -> LinearSegmentedColormap:
-    """Charcoal (negative) to red (positive) around a neutral grey midpoint."""
-    p = THEMES[theme]
-    low = "#3D3D3D" if theme == "light" else "#BDBDBD"
-    return LinearSegmentedColormap.from_list(f"div-{theme}", (low, p["band"], p["accent"]))
 
 
 @contextmanager
@@ -218,59 +198,6 @@ def end_label(
     )
 
 
-def callout(
-    ax: Axes,
-    p: dict[str, str],
-    xy: tuple[float, float],
-    value: str,
-    note: str,
-    *,
-    dx: float = 34,
-    dy: float = 0,
-    ha: str = "left",
-) -> None:
-    """Large red figure with a short note, tied to a data point by a hairline."""
-    sign = 1 if ha == "left" else -1
-    ax.plot(*xy, "o", ms=6.5, color=p["accent"], mec=p["surface"], mew=1.6, zorder=6, clip_on=False)
-    ax.annotate(
-        "",
-        xy=xy,
-        xytext=(sign * dx, dy),
-        textcoords="offset points",
-        arrowprops={"arrowstyle": "-", "color": p["accent"], "lw": 0.9, "shrinkA": 0, "shrinkB": 5},
-        annotation_clip=False,
-    )
-    halo = {"boxstyle": "square,pad=0.12", "fc": p["surface"], "ec": "none"}
-    ax.annotate(
-        value,
-        xy,
-        xytext=(sign * (dx + 4), dy + 2),
-        textcoords="offset points",
-        ha=ha,
-        va="bottom",
-        color=p["accent"],
-        fontsize=19,
-        fontweight="light",
-        annotation_clip=False,
-        bbox=halo,
-        zorder=7,
-    )
-    ax.annotate(
-        note,
-        xy,
-        xytext=(sign * (dx + 4), dy - 2),
-        textcoords="offset points",
-        ha=ha,
-        va="top",
-        color=p["ink_secondary"],
-        fontsize=8.5,
-        annotation_clip=False,
-        linespacing=1.25,
-        bbox=halo,
-        zorder=7,
-    )
-
-
 def save_figure(
     build: Callable[[dict[str, str]], Figure],
     stem: str | Path,
@@ -292,14 +219,3 @@ def save_figure(
             plt.close(fig)
             paths.append(path)
     return paths
-
-
-def picture_html(stem: str, alt: str, width: int | None = None) -> str:
-    """README snippet that serves the dark variant to dark-theme readers."""
-    size = f' width="{width}"' if width else ""
-    return (
-        "<picture>\n"
-        f'  <source media="(prefers-color-scheme: dark)" srcset="{stem}-dark.png">\n'
-        f'  <img alt="{alt}" src="{stem}-light.png"{size}>\n'
-        "</picture>"
-    )

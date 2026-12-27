@@ -2,8 +2,9 @@
 
 Koh's inputs: revenue shares 17.4 / 15.4 / 65 percent, Y = 865 million USD, CES demand with the
 elasticity of substitution sigma. Margins follow from sigma (Bertrand), so no margin is assumed.
-Table 1 of the paper is reproduced to its printed precision. The first-order formula covers the
-merging products with the rivals' prices held fixed, so it is compared first with the exact
+Table 1 of the paper is reproduced to its printed precision except for two entries, rho1 at sigma
+2.5 (0.738, printed 0.73) and V0 at sigma 3 (432.50, printed 432.00). The first-order formula covers
+the merging products with the rivals' prices held fixed, so it is compared first with the exact
 compensating variation of that same price change (rivals fixed) and then with the full merger
 simulation, in which Gerber re-prices as well; the gap between the two is the rival response.
 The margins are those implied by sigma (71% down to 38% for Heinz as sigma rises from 1.5 to

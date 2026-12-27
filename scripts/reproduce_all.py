@@ -6,7 +6,7 @@ No external data are needed: every input is a public figure printed in the case 
 (``examples/heinz_beech_nut.toml``) or in the cited papers, and the oracle fixtures are
 committed (regenerate them with the scripts in ``scripts/oracles``). Generated images are deleted
 before they are redrawn, so no superseded file survives. ``--screenshots`` also regenerates the
-banner, the casts, the terminal screenshots, the animation and the HTML memo with
+casts, the terminal screenshots, the animation and the HTML memo with
 ``scripts/make_screenshots.py`` (needs the ``docs`` extra and Google Chrome).
 """
 
@@ -52,14 +52,13 @@ def main() -> None:
     parser.add_argument(
         "--screenshots",
         action="store_true",
-        help="also regenerate banner, casts, screenshots, animation and memo",
+        help="also regenerate casts, screenshots, animation and memo",
     )
     args = parser.parse_args()
     started = time.time()
     docs = ROOT / "docs"
     _clean(docs / "figures", "*.png")
     if args.screenshots:
-        _clean(docs, "banner-*.png")
         _clean(docs / "animations", "*.svg", "*.gif")
         _clean(docs / "screenshots", "*.png")
     results: dict[str, object] = {

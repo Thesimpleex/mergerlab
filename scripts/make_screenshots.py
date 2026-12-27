@@ -1,4 +1,4 @@
-"""Regenerate the banner, casts, screenshots and animation in ``docs/`` from real program output.
+"""Regenerate the casts, screenshots and animation in ``docs/`` from real program output.
 
     python scripts/make_screenshots.py
 
@@ -6,7 +6,6 @@ Needs the ``docs`` extra (matplotlib, playwright), Google Chrome and ``docs/resu
 (written by ``scripts/reproduce_all.py``, which calls this script with ``--screenshots``).
 Writes
 
-* ``docs/banner-{light,dark}.png``: README banner; the key number comes from ``results.json``,
 * ``docs/animations/demo-{light,dark}.svg``: animated terminal cast of ``mergerlab demo``,
 * ``docs/animations/solver_iteration-{light,dark}.gif``: Exhibit 4, the textbook iteration
   against the Morrow-Skerlos fixed point on the pyblp nested-logit scenario,
@@ -17,7 +16,6 @@ Writes
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 import tempfile
@@ -29,8 +27,6 @@ sys.path.insert(0, str(HERE))
 
 import numpy as np  # noqa: E402
 from animate import save_animation, terminal_cast_svg  # noqa: E402
-from banner import render_banner  # noqa: E402
-from exp_demand_forms import banner_chart  # noqa: E402
 from exp_solver_gate import EXHIBIT_ITERATION, iteration_trace  # noqa: E402
 from screenshots import report_screenshot, terminal_screenshot  # noqa: E402
 
@@ -42,7 +38,6 @@ RESULTS = ROOT / "docs" / "results.json"
 COLUMNS = 122
 PYTHON = sys.executable
 THEMES = ("light", "dark")
-WORDS = {3: "three", 4: "four", 5: "five", 6: "six", 7: "seven"}
 
 
 def _cli(*args: str) -> list[str]:
@@ -54,32 +49,6 @@ def build_memo() -> None:
     subprocess.run(
         _cli("simulate", CASE, "--report", str(MEMO)), cwd=ROOT, check=True, capture_output=True
     )
-
-
-def banner() -> None:
-    """README banner: the spread of predicted price effects across the demand forms."""
-    res = json.loads(RESULTS.read_text())["demand_forms"]
-    lo, hi = res["point_range"]
-    n_forms = sum(1 for f in res["forms"].values() if f["status"] == "ok")
-    with tempfile.TemporaryDirectory() as tmp:
-        light, dark = banner_chart(res, Path(tmp) / "chart")
-        render_banner(
-            ROOT / "docs" / "banner",
-            name="mergerlab",
-            claim="Calibrated merger simulation and antitrust screening from shares, prices "
-            "and margins.",
-            kicker="Open-source Python library · Merger screening",
-            value=f"{100 * lo:.1f}% to {100 * hi:.1f}%",
-            label=(
-                "predicted price increase of the merging firms across "
-                f"{WORDS.get(n_forms, n_forms)} demand forms calibrated to the same prices, "
-                "shares and one margin (illustrative Heinz / Beech-Nut case)."
-            ),
-            chart_light=light,
-            chart_dark=dark,
-            footer_left="github.com/Thesimpleex/mergerlab",
-            footer_right="Python 3.11+ · MIT licence",
-        )
 
 
 def casts() -> None:
@@ -216,12 +185,11 @@ def solver_animation() -> None:
 def main() -> None:
     (ROOT / "docs" / "animations").mkdir(parents=True, exist_ok=True)
     build_memo()
-    banner()
     casts()
     terminal_shots()
     memo_shot()
     solver_animation()
-    print("banner, casts, screenshots and animation written to docs/")
+    print("memo, casts, screenshots and animation written to docs/")
 
 
 if __name__ == "__main__":

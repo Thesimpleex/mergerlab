@@ -49,6 +49,7 @@ def run() -> dict[str, Any]:
                 synergies_musd=r.synergy_total,
                 consumer_harm_musd=r.consumer_harm,
                 consumer_harm_share=r.consumer_harm_share,
+                implied_market_elasticity=r.market_elasticity,
                 gerber_price_change=r.outsider_changes[0] if r.outsider_changes else None,
                 foc_residual=r.residual,
                 parameters=r.parameters,
@@ -105,6 +106,7 @@ def run() -> dict[str, Any]:
 
 EXHIBIT = 1
 HIGHLIGHT = "nested_logit"
+BAND = 10.0  # height of the percentile band in points
 FIGURES = ROOT / "docs" / "figures"
 
 
@@ -124,9 +126,6 @@ def draw_forms(
     xmax: float,
     step: float = 5,
     ensemble: list[float] | None = None,
-    band_width: float = 10.0,
-    dot_size: float = 7.5,
-    label_size: float = 9.5,
 ) -> None:
     """Point estimate, 5th to 95th percentile band and median per demand form.
 
@@ -137,14 +136,14 @@ def draw_forms(
     positions = [float(len(rows) - i) for i in range(len(rows))]
 
     def bar(y: float, lo: float, mid: float, hi: float, soft: str, strong: str) -> None:
-        ax.plot([lo, hi], [y, y], color=soft, lw=band_width, solid_capstyle="butt", zorder=2)
-        ax.plot([mid], [y], "|", color=strong, ms=band_width, mew=1.4, zorder=3)
+        ax.plot([lo, hi], [y, y], color=soft, lw=BAND, solid_capstyle="butt", zorder=2)
+        ax.plot([mid], [y], "|", color=strong, ms=BAND + 9, mew=1.5, zorder=3)
 
     def label(x: float, y: float, colour: str, weight: str = "regular") -> None:
         ax.annotate(
             f"{x:.1f}%",
             (x, y),
-            xytext=(0, 9),
+            xytext=(0, 12),
             textcoords="offset points",
             ha="center",
             va="bottom",
@@ -159,7 +158,7 @@ def draw_forms(
         lo, mid, hi = (100 * f[f"{band}_{q}"] for q in ("p05", "p50", "p95"))
         bar(y, lo, mid, hi, p["accent_soft"] if hot else p["rule"], strong)
         value = 100 * f[point]
-        ax.plot(value, y, "o", ms=dot_size, color=strong, mec=p["surface"], mew=1.4, zorder=5)
+        ax.plot(value, y, "o", ms=7.5, color=strong, mec=p["surface"], mew=1.4, zorder=5)
         label(value, y, p["accent"] if hot else p["ink"], "medium" if hot else "regular")
     if ensemble is not None:
         labels.append("All forms")
@@ -169,12 +168,12 @@ def draw_forms(
         label(mid, -0.25, p["ink"])
         ax.axhline(0.5, color=p["rule"], lw=0.8, zorder=1)
     ax.set_yticks(positions)
-    ax.set_yticklabels(labels, fontsize=label_size, color=p["ink_secondary"])
+    ax.set_yticklabels(labels, fontsize=9.5, color=p["ink_secondary"])
     for tick, f in zip(ax.get_yticklabels(), rows, strict=False):
         if f["kind"] == HIGHLIGHT:
             tick.set_color(p["accent"])
             tick.set_fontweight("medium")
-    ax.set_ylim(min(positions) - 0.5, len(rows) + 0.7)
+    ax.set_ylim(min(positions) - 0.5, len(rows) + 0.75)
     ax.set_xlim(0, xmax)
     ax.set_xticks(np.arange(0, xmax + 0.1, step))
     ax.grid(axis="y", visible=False)
@@ -240,37 +239,7 @@ def plot(res: dict[str, Any]) -> list[Path]:
     return save_figure(build, FIGURES / "demand_forms")
 
 
-def banner_chart(res: dict[str, Any], stem: str | Path) -> list[Path]:
-    """Minimal version of Exhibit 1 for the README banner (no exhibit text)."""
-    rows = _ranked(res)
-
-    def build(p: dict[str, str]):
-        fig, ax = plt.subplots(figsize=(5.6, 4.3))
-        draw_forms(
-            ax,
-            p,
-            rows,
-            point="price_change_average",
-            band="band",
-            xmax=25,
-            band_width=7.5,
-            dot_size=6.5,
-            label_size=9,
-        )
-        ax.set_title(
-            "Average price increase of Heinz and Beech-Nut, by demand form",
-            loc="left",
-            color=p["muted"],
-            fontsize=9,
-            pad=14,
-        )
-        fig.subplots_adjust(left=0.2, right=0.97, top=0.88, bottom=0.1)
-        return fig
-
-    return save_figure(build, stem)
-
-
 if __name__ == "__main__":
     out = run()
     plot(out)
-    print(f"point range {out['point_range']}, ensemble {out['ensemble_p05_p50_p95']}")
+    print(f"point range {out['point_range']}, all forms {out['ensemble_p05_p50_p95']}")

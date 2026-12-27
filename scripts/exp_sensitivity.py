@@ -49,6 +49,7 @@ def _entries(res: dict[str, Any]) -> list[dict[str, Any]]:
                 "label": r["label"],
                 "detail": f"{_value(r, r['low']['value'])} to {_value(r, r['high']['value'])}, "
                 f"{r['form']}",
+                "form": r["form"],
                 "ends": sorted(ends),
                 "base": 100 * r["base_average_price_change"],
             }
@@ -70,6 +71,9 @@ def plot(res: dict[str, Any]) -> list[Path]:
     entries = _entries(res)
     n = len(entries)
     (lo, _), (hi, _) = entries[0]["ends"]
+    rest = [
+        100 * f["average_price_change"] for f in res["base"] if f["label"] != entries[0]["form"]
+    ]
 
     def build(p: dict[str, str]):
         fig, ax = plt.subplots(figsize=(9.0, 6.4))
@@ -124,14 +128,16 @@ def plot(res: dict[str, Any]) -> list[Path]:
         ax.set_xticks(range(0, 31, 5))
         ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0f}%"))
         ax.grid(axis="x", visible=True)
+        # labels of small effects sit where the grid line at zero would be
+        ax.xaxis.get_gridlines()[0].set_visible(False)
         ax.set_xlabel("Average price increase of Heinz and Beech-Nut, %")
         exhibit(
             fig,
             p,
             kicker=f"Exhibit {EXHIBIT} · Sensitivity",
             title=(
-                f"The nesting parameter matters most: it moves the price effect from {lo:.1f}% "
-                f"to {hi:.1f}%, more than the choice of demand form"
+                f"Within nested logit the nesting parameter moves the price effect from {lo:.1f}% "
+                f"to {hi:.1f}%; the other four forms give {min(rest):.1f}% to {max(rest):.1f}%"
             ),
             subtitle=(
                 "Effect at both ends of each range, other inputs at base values. Vertical line: "
