@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 
@@ -87,9 +86,10 @@ def calibrate(spec: ModelSpec, market: Market) -> Calibration:
 
     How customers can leave the listed products is pinned down in one of two ways. With a
     known outside share, logit, nested logit, CES and linear demand are calibrated to it and
-    their market elasticities differ. With ``market.market_elasticity`` every form is
-    calibrated to that elasticity: logit, nested logit and linear demand through the outside
-    share it implies, CES and PCAIDS directly.
+    their market elasticities differ. With ``market.market_elasticity`` they are calibrated to
+    that elasticity: logit, nested logit and linear demand through the outside share it
+    implies, CES and PCAIDS directly. ``logit_alm`` uses neither, because it finds the outside
+    share from the margins.
     """
     try:
         return _calibrate(spec, market)
@@ -229,18 +229,19 @@ def _meets_market_elasticity(spec: ModelSpec, market: Market, implied: float) ->
     """Whether the calibrated form has the market elasticity that ``market`` states.
 
     Linear demand fits every stated margin exactly and has no parameter left for the market
-    elasticity. It meets it if its slopes are those of the logit it takes the outside share
-    from, that is if one margin is known, or several that agree with that logit.
+    elasticity; ``logit_alm`` finds its outside share from the margins. Either meets the stated
+    value only if the margins agree with the logit that is calibrated to it. The comparison is
+    made at the two decimals shown in the output.
     """
     if market.market_elasticity is None:
         return None
-    if spec.kind != "linear":
+    if spec.kind not in ("linear", "logit_alm"):
         return True
     try:
         logit = calibrate(ModelSpec("logit"), market)
     except CalibrationError:
         return False
-    return math.isclose(implied, aggregate_elasticity(logit.demand, market.prices), rel_tol=5e-4)
+    return f"{implied:.2f}" == f"{aggregate_elasticity(logit.demand, market.prices):.2f}"
 
 
 def failure(exc: EquilibriumNotFound, market: Market) -> tuple[str, str]:
@@ -393,10 +394,11 @@ def simulate_merger(
     ``efficiency`` is the proportional marginal-cost saving on the merging firms' products
     (a scalar or one value per product). Each demand system is calibrated to the same
     prices, shares and margins. With ``market.market_elasticity`` they share the market
-    elasticity as well (linear demand only if the margins allow it, ``meets_market_elasticity`` of
-    the outcome), so that at equal prices differences in the predicted price effect are due to the
-    demand form. With a known outside share each form implies its own market elasticity
-    (``implied_market_elasticity`` of the outcome), which is a second source of differences.
+    elasticity as well (linear demand and ``logit_alm`` only if the margins allow it,
+    ``meets_market_elasticity`` of the outcome), so that at equal prices differences in the
+    predicted price effect are due to the demand form. With a known outside share each form
+    implies its own market elasticity (``implied_market_elasticity`` of the outcome), which is a
+    second source of differences.
     """
     if market.ownership.n_products != post.n_products:
         raise ValueError("post-merger ownership must cover the same products")

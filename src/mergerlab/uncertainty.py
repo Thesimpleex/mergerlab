@@ -38,8 +38,8 @@ class Priors:
     ``sigma_range``
         Uniform range for the nesting parameter of nested-logit specifications.
     ``market_elasticity_range``
-        Uniform range for the market elasticity: that of every demand form if the market
-        states one, otherwise that of PCAIDS specifications.
+        Uniform range for the market elasticity: that of every demand form except
+        ``logit_alm`` if the market states one, otherwise that of PCAIDS specifications.
     ``outside_share_range``
         Uniform range for the share of the outside good (same basis as the market's shares);
         the inside shares are rescaled. PCAIDS, which uses within-market shares, is unaffected.

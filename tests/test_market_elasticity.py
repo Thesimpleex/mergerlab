@@ -434,6 +434,20 @@ def test_linear_demand_with_several_margins_misses_the_market_elasticity(others)
     assert o.meets_market_elasticity is None
 
 
+def test_the_stated_elasticity_is_compared_at_the_decimals_shown():
+    """Margins rounded to three digits move linear demand off -1 only beyond the second decimal."""
+    first = three_margins(margins=(0.30, np.nan, np.nan))
+    margins = tuple(np.round(calibrate(ModelSpec("logit"), first).fitted_margins, 3))
+    market = three_margins(margins=margins)
+    specs = [ModelSpec("linear"), ModelSpec("logit_alm")]
+    linear, alm = simulate_merger(market, market.ownership.merged(["B", "C"]), specs).outcomes
+    assert 1e-5 < abs(linear.implied_market_elasticity + 1) < 5e-3
+    assert linear.meets_market_elasticity is True
+    # three digits do not pin down the outside share, so the logit that reads it off them misses
+    assert abs(alm.implied_market_elasticity + 1) > 5e-3
+    assert alm.meets_market_elasticity is False
+
+
 @pytest.mark.parametrize("rest", [[45], [25, 20], [15, 15, 15]])
 def test_fixed_prices_of_other_sellers_understate_the_price_effect(rest):
     effects = []
@@ -442,6 +456,15 @@ def test_fixed_prices_of_other_sellers_understate_the_price_effect(rest):
         r = simulate_merger(case.market, case.post, case.models)
         effects.append([r.party_price_change(o) for o in r.outcomes])
     assert all(fixed < listed for fixed, listed in zip(*effects, strict=True))
+
+
+def test_fixed_prices_of_other_sellers_understate_a_price_fall_after_a_saving_as_well():
+    effects = []
+    for shares in ([30, 25], [30, 25, 45]):
+        case = quick_case(shares, [1, 2], 40, efficiency=40).case
+        r = simulate_merger(case.market, case.post, case.models, efficiency=case.efficiency)
+        effects.append([r.party_price_change(o) for o in r.outcomes])
+    assert all(listed < fixed < 0 for fixed, listed in zip(*effects, strict=True))
 
 
 @pytest.mark.parametrize("elasticity", [-1.0, -0.7, -0.4])

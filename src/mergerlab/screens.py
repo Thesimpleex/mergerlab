@@ -41,6 +41,7 @@ from typing import Literal
 import numpy as np
 from numpy.typing import ArrayLike
 
+from .formatting import hhi_ends, points
 from .units import FloatArray, Ownership, Shares
 
 Status = Literal[
@@ -180,9 +181,11 @@ def _at_both_ends(
 
     @functools.wraps(rule)
     def screen_at_both_ends(c: Concentration) -> GuidelineResult:
-        lower, upper = f"{c.hhi_post:,.0f}", f"{c.hhi_post_upper:,.0f}"
-        if lower == upper and rule(c, "").status == rule(_as_one_firm(c), "").status:
-            return rule(c, lower)
+        lower, upper = hhi_ends(c.hhi_post, c.hhi_post_upper)
+        if points(c.hhi_post) == points(c.hhi_post_upper) and (
+            rule(c, "").status == rule(_as_one_firm(c), "").status
+        ):
+            return rule(c, points(c.hhi_post))
         low, high = rule(c, f"of at least {lower}"), rule(_as_one_firm(c), f"of at most {upper}")
         if low.status == high.status:
             # the reasons for a mild reading must hold up to the highest HHI

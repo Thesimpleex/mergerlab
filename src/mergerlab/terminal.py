@@ -14,6 +14,7 @@ from . import __version__
 from .case import Analysis, Case
 from .formatting import (
     amount,
+    hhi_ends,
     in_sentence,
     join_names,
     pct,
@@ -26,7 +27,14 @@ from .remedies import RemedyReport
 from .screens import READINGS, Concentration, GuidelineResult
 from .sensitivity import SensitivityEnd, SensitivityReport, SensitivityRow
 from .simulate import MODEL_LABELS
-from .summary import Summary, elasticity_sentence, far_from_data, fixed_others, summarize
+from .summary import (
+    Summary,
+    elasticity_sentence,
+    far_from_data,
+    fixed_others,
+    savings_text,
+    summarize,
+)
 from .supply import DEFAULT_GATE
 
 _MIN_PIPED_WIDTH = 120
@@ -109,7 +117,7 @@ def screens_table(
     console.print(table)
     if not conc.others:
         return
-    lower, upper = points(conc.hhi_post), points(conc.hhi_post_upper)
+    lower, upper = hhi_ends(conc.hhi_post, conc.hhi_post_upper)
     console.print(
         Text(
             f"The sizes of the other sellers ({conc.others:.1%}) are unknown, so the HHI level is "
@@ -163,22 +171,17 @@ def _answer(console: Console, an: Analysis, s: Summary) -> None:
     if s.point_range is None or s.cmcr_range is None:
         return
 
-    def span(r: tuple[float, float], signed: bool) -> str:
-        lo, hi = pct(r[0], signed=signed), pct(r[1], signed=signed)
-        return lo if lo == hi else f"{lo} to {hi}"
-
-    low = s.cmcr_range[0]
-    above = f"{pct(low, signed=False)} to above 100%" if low < 1 else "none, it would exceed 100%"
+    lo, hi = (pct(x) for x in s.point_range)
     forms = [r.label for r in s.rows if r.status == "ok"]
     basis = f" across {len(forms)} demand forms" if len(forms) > 1 else f" under {forms[0]} demand"
     names = join_names([an.case.market.labels[i] for i in an.simulation.parties])
     console.print(
         Text.assemble(
             f"Average price change of {names}: ",
-            (span(s.point_range, True), "bold red"),
+            (lo if lo == hi else f"{lo} to {hi}", "bold red"),
             f"{basis}. Marginal-cost saving that keeps prices flat: ",
-            (span(s.cmcr_range, False) if s.cmcr_range[1] < 1 else above, "bold"),
-            " on average." if low < 1 and s.cmcr_range[1] < 1 else ".",
+            (savings_text(s.cmcr_range), "bold"),
+            " on average." if s.cmcr_range[1] < 1 else ".",
         )
     )
     warning = far_from_data(s)

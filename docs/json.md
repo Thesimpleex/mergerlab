@@ -45,8 +45,8 @@ Also the output of `demo`.
 - `market.share_basis` (`revenue` or `quantity`), `market.revenue` (sales of the listed products)
 - `market.other_sellers`: share of sellers in the market that are not listed, `null` if there are none
 - `market.outside_share`, `market.outside_price`: the outside good, `null` if none is stated
-- `market.market_elasticity`: elasticity that every demand form is calibrated to, `null` if an outside
-  share is used instead
+- `market.market_elasticity`: elasticity the demand forms are calibrated to (`logit_alm` is not, linear
+  demand only if the margins allow it), `null` if an outside share is used instead
 - `market.products[].name`, `market.products[].owner`, `market.products[].price`,
   `market.products[].share`
 - `market.products[].margin`: Lerner margin as given, `null` where none was stated
@@ -94,7 +94,7 @@ Also the output of `demo`.
 
 With `--draws 0` the bands and the `monte_carlo` objects are `null`. Without a
 `[hypothetical_monopolist]` section in the case file the objects of that name are `null`, and so are
-those of demand forms without a result.
+those of demand forms that could not be calibrated.
 
 ## quick
 

@@ -40,6 +40,14 @@ def points(x: float) -> str:
     return f"{x:,.0f}"
 
 
+def hhi_ends(lower: float, upper: float) -> tuple[str, str]:
+    """Two HHI values with as many decimals as it takes to tell them apart."""
+    digits = 0
+    while digits < 9 and f"{lower:.{digits}f}" == f"{upper:.{digits}f}" and lower != upper:
+        digits += 1
+    return f"{lower:,.{digits}f}", f"{upper:,.{digits}f}"
+
+
 def join_names(names: Sequence[str]) -> str:
     """``A``, ``A and B`` or ``A, B and C``."""
     return " and ".join(names) if len(names) <= 2 else ", ".join(names[:-1]) + " and " + names[-1]

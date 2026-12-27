@@ -89,13 +89,13 @@ def test_examples_are_identical_to_the_bundled_cases():
 @pytest.mark.parametrize("template", list(TEMPLATES))
 def test_init_writes_a_case_that_runs_unchanged(run, template):
     code, out, _ = run(f"init sub/my.toml --template {template}")
-    assert code == 0 and "sub/my.toml written" in out
+    assert code == 0 and f"{Path('sub/my.toml')} written" in out
     if template != "heinz":
         assert "ypothetical" in out
         assert "ypothetical" in Path("sub/my.toml").read_text(encoding="utf-8")
     for line in re.findall(r"^  mergerlab (.*)$", out, flags=re.M):
         extra = " --draws 10" if line.startswith("simulate") else ""
-        code, out, err = run(line + extra)
+        code, out, err = run(line.replace("\\", "/") + extra)  # shlex drops backslashes
         assert code == 0 and err == "" and len(out) > 500
 
 
@@ -236,6 +236,19 @@ def test_bad_input_gives_one_line_and_exit_code_two(run, line, parts):
         assert part in err
 
 
+@pytest.mark.parametrize("error", [IsADirectoryError(21, "x"), PermissionError(13, "x")])
+def test_a_folder_is_named_as_such_whatever_the_system_raises(run, monkeypatch, error):
+    """Windows raises PermissionError when a folder is read, other systems IsADirectoryError."""
+
+    def refuse(path):
+        raise error
+
+    run("init")
+    monkeypatch.setattr("mergerlab.cli.load_case", refuse)
+    assert "is a folder; give the path of a .toml case file" in run("simulate .")[2]
+    assert "case.toml: cannot be read (x)" in run("simulate case.toml")[2]
+
+
 @pytest.mark.parametrize(
     ("old", "new", "parts"),
     [
@@ -372,7 +385,8 @@ def test_json_values_agree_with_the_terminal_and_the_library(run):
 
 def test_json_to_a_file_keeps_the_normal_output(run):
     code, out, err = run(f"{QUICK} --json out/result.json")
-    assert code == 0 and "Price effects by demand form" in out and "out/result.json" in err
+    assert code == 0 and "Price effects by demand form" in out
+    assert str(Path("out/result.json")) in err
     assert json.loads(Path("out/result.json").read_text(encoding="utf-8"))["command"] == "quick"
 
 
@@ -389,6 +403,42 @@ def test_a_saving_above_one_hundred_percent_is_called_impossible(run):
     _, out, _ = run("quick --shares 30 25 20 15 --merge 1 2 --margin 95 --outside-share 10")
     assert "to above 100%" in out
     assert "cannot be achieved" not in run(QUICK)[1]
+
+
+def _memo(run, line):
+    """Text of the memo of a ``quick`` case, without charts and tags."""
+    assert run(f"{line} --save m.toml --force")[0] == 0
+    assert run("simulate m.toml --draws 0 --report m.html")[0] == 0
+    html = re.sub(r"<style>.*?</style>|<svg.*?</svg>", "", _read("m.html"), flags=re.S)
+    return " ".join(re.sub(r"<[^>]+>", " ", html).split()).replace(" .", ".")
+
+
+def _read(name):
+    return Path(name).read_text(encoding="utf-8")
+
+
+def test_the_memo_does_not_present_an_impossible_saving_as_an_amount(run):
+    memo = _memo(run, "quick --shares 50 40 10 --merge 1 2 --margin 40 --market-elasticity -.6")
+    assert "none marginal-cost saving that keeps prices flat: it would exceed 100%" in memo
+    assert "No marginal-cost saving keeps prices flat: it would have to exceed 100% on" in memo
+    assert "No marginal-cost saving keeps prices flat: it would have to exceed 100% Comp" in memo
+    assert "savings of" not in memo
+    line = "quick --shares 30 25 20 15 --merge 1 2 --margin 95 --outside-share 10 --revenue 80"
+    memo = _memo(run, line)
+    low = re.search(r"from ([\d.]+%) to above 100%: marginal-cost savings, on average,", memo)
+    assert low is not None
+    assert f"requires marginal-cost savings of {low[1]} to above 100% on average" in memo
+    assert f"takes average marginal-cost savings of {low[1]} to above 100%, depending" in memo
+    assert "would keep prices flat, or" not in memo and "merging products, or" not in memo
+
+
+def test_the_memo_counts_a_single_demand_form_in_the_singular(run):
+    run(f"{QUICK} --save one.toml")
+    text = _read("one.toml").replace('"logit", "ces", "linear", "pcaids"', '"logit"')
+    Path("one.toml").write_text(text, encoding="utf-8")
+    run("simulate one.toml --draws 0 --report one.html")
+    assert "one demand forms" not in _read("one.html")
+    assert "under one demand form calibrated to the same data" in _read("one.html")
 
 
 def test_a_merger_to_monopoly_reports_the_forms_without_a_finite_equilibrium(run):
@@ -439,7 +489,29 @@ def test_simulate_and_demo_state_what_other_sellers_do_to_the_result(run):
     assert "Other sellers keep their prices, which understates the price effect" in out
     assert "5,301 after the merger if they are many and small, 5,306 if they are one firm" in out
     out = " ".join(run("quick --shares 30 25 --merge 1 2 --margin 40")[1].split())
-    assert "keep their prices, which understates the price effect" in out
+    assert "if they raised them as well, prices would rise further" in out
+
+
+def test_the_direction_for_other_sellers_follows_the_assumed_saving(run):
+    line = "quick --shares 30 25 --merge 1 2 --margin 40 --efficiency"
+    texts = {}
+    for saving in (1, 19, 40):
+        out = " ".join(run(f"{line} {saving} --save s{saving}.toml")[1].split())
+        assert "they would move theirs in the same direction" in out and "rise further" not in out
+        texts[saving] = " ".join(run(f"simulate s{saving}.toml --draws 0")[1].split())
+    assert "if they raised them as well, prices would rise further" in texts[1]
+    assert "keep their prices; their response to the merger is not simulated" in texts[19]
+    assert "if they lowered them as well, prices would fall further" in texts[40]
+
+
+def test_hhi_bounds_that_round_to_the_same_number_are_told_apart(run):
+    out = " ".join(run("screen --shares 13 8 17 16 18 6 21.3 --merge 1 2")[1].split())
+    assert "no presumption at 1,799.7, presumption triggered at 1,800.2" in out
+    assert "1,799.7 after the merger if they are many and small, 1,800.2 if they are one" in out
+    memo = _memo(run, "quick --shares 13 8 17 16 18 6 21.3 --merge 1 2 --margin 30")
+    assert "HHI rises to between 1,799.7 and 1,800.2 and the merged firm" in memo
+    assert "HHI of 1,799.7 (many small sellers), presumption triggered at 1,800.2" in memo
+    assert "Moderately concentrated (post-merger HHI 1,800) with" in memo
 
 
 MARGINS = """
@@ -475,6 +547,25 @@ def test_market_elasticity_is_listed_by_form_where_linear_demand_misses_it(run):
     assert "under every demand form" not in out
     html = " ".join(Path("m.html").read_text(encoding="utf-8").split())
     assert "and, except for linear demand, to the same market elasticity" in html
+    assert "Linear demand fits every stated margin, so its market elasticity differs" in html
+
+
+def test_the_logit_with_the_outside_share_from_margins_is_named_if_it_misses(run):
+    text = MARGINS.replace('"logit", ', '"logit", "logit_alm", ')
+    for old, new in (("0.20", "0.3000"), ("0.45", "0.2898"), ("0.30\n", "0.2713\n")):
+        assert text.count(f"margin = {old}") == 1
+        text = text.replace(f"margin = {old}", f"margin = {new}")
+    Path("m.toml").write_text(text.replace('"linear", ', ""), encoding="utf-8")
+    out = " ".join(run("simulate m.toml --draws 0 --report m.html")[1].split())
+    name = "Logit (outside share from margins)"
+    assert f"Market elasticity: Logit -1.00, {name} -1.92, CES -1.00, PCAIDS -1.00. The" in out
+    assert "finds that share from the margins, so its market elasticity differs from the" in out
+    html = " ".join(_read("m.html").split())
+    exception = "except for the logit with the outside share from margins"
+    assert f"and, {exception}, to the same market elasticity" in html
+    Path("m.toml").write_text(text.replace("0.2898", "0.45"), encoding="utf-8")
+    run("simulate m.toml --draws 0 --report m.html")
+    assert f"{exception} and linear demand, to" in " ".join(_read("m.html").split())
 
 
 def test_monopolist_test_keeps_every_demand_form(run):
@@ -493,6 +584,19 @@ def test_monopolist_test_keeps_every_demand_form(run):
         assert tests[kind]["max_price_increase"] == "unbounded" and tests[kind]["message"]
     assert tests["linear"]["passes"] is None and tests["linear"]["status"] == "corner_solution"
     assert tests["logit"]["status"] == "ok" and tests["logit"]["message"] is None
+
+
+def test_monopolist_test_covers_forms_whose_merger_has_no_equilibrium(run):
+    run("quick --shares 60 40 --merge 1 2 --margin 30 --market-elasticity -.8 --save m.toml")
+    text = _read("m.toml") + '\n[hypothetical_monopolist]\nproducts = ["Firm 1", "Firm 2"]\n'
+    Path("m.toml").write_text(text, encoding="utf-8")
+    out = " ".join(run("simulate m.toml --draws 0 --report m.html")[1].split())
+    assert "4 of 4 demand forms pass the 5% SSNIP test" in out
+    assert "without bound under CES and PCAIDS" in out
+    assert "Every demand form supports Firm 1 and Firm 2 as a relevant market" in _read("m.html")
+    forms = json.loads(run("simulate m.toml --draws 0 --json")[1])["forms"]
+    status = {f["kind"]: (f["status"], f["hypothetical_monopolist"]["status"]) for f in forms}
+    assert status["logit"] == ("ok", "ok") and status["ces"] == ("solver_failed", "unbounded")
 
 
 def test_unequal_prices_explain_the_two_pairs_of_savings(run):

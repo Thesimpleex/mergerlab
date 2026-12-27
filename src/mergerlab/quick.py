@@ -241,9 +241,14 @@ def quick_case(
                 f"{100 - total:.4g}% of the market is not covered by the shares. These sellers "
                 "keep their prices"
                 + ("" if same_price else ", assumed to be the average price per unit")
-                + ", which understates the price effect: if they raised them as well, prices would "
-                "rise further. Their sizes are unknown, so the HHI level is a lower bound; its "
-                "change is not affected",
+                + ", which understates the price effect: "
+                + (
+                    "they would move theirs in the same direction"
+                    if efficiency
+                    else "if they raised them as well, prices would rise further"
+                )
+                + ". Their sizes are unknown, so the HHI level is a lower bound; its change is not "
+                "affected",
             )
         )
     if abs(total - 100) > 1e-9 and listed_all:

@@ -708,7 +708,7 @@ def analyze(case: Case, draws: int | None = None, seed: int | None = None) -> An
     hm: dict[str, HMTest] = {}
     if case.hm_products is not None:
         for o in sim.outcomes:
-            if o.ok and o.calibration is not None:
+            if o.calibration is not None:  # also where the merger itself has no equilibrium
                 hm[o.spec.kind] = hypothetical_monopolist_test(
                     o.calibration.demand,
                     case.market.prices,

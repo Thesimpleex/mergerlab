@@ -50,9 +50,11 @@ the market is stated in one of two ways:
   elasticity, which is printed; PCAIDS has no outside good and takes `market_elasticity` from
   `[models.pcaids]`.
 - `market_elasticity`, for example `-1.0`, if it is not: a price increase of 1% by all sellers lowers
-  the units sold in the market by 1%. Every demand form is calibrated to it; linear demand fits all
-  stated margins first and meets it exactly only if one margin is stated. It must be weaker than the
-  elasticity of a single firm, `1 / margin`. Remove `outside_share_range` when switching to it.
+  the units sold in the market by 1%. The demand forms are calibrated to it, with two exceptions:
+  linear demand fits all stated margins first and meets it for certain only if one margin is stated,
+  and `logit_alm` finds its outside share from the margins. The output names a form that misses the
+  value. The elasticity must be weaker than that of a single firm, `1 / margin`. Remove
+  `outside_share_range` when switching to it.
 
 A file with `other_sellers` and neither of the two treats these sellers as the only alternative to the
 listed products. In files written for 0.1.0, `outside_share` often stands for such sellers: PCAIDS leaves

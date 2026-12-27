@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .case import Analysis
+from .formatting import pct
 from .metrics import HMTest
 from .simulate import ModelOutcome
 
@@ -83,6 +84,7 @@ def _row(an: Analysis, o: ModelOutcome) -> ModelRow:
             o.message,
             band=band,
             cmcr_band=cmcr_band,
+            hm=an.hypothetical_monopolist.get(kind),
             market_elasticity=o.implied_market_elasticity,
             meets_market_elasticity=o.meets_market_elasticity,
         )
@@ -132,10 +134,47 @@ def fixed_others(an: Analysis) -> str | None:
     """The direction in which sellers with fixed prices move the result, if there are any."""
     if an.case.market.shares.others is None:
         return None
+    changes = [
+        np.round(o.price_change, 3)
+        for o in an.simulation.outcomes
+        if o.ok and o.price_change is not None
+    ]
+    low, high = min(map(np.min, changes), default=0.0), max(map(np.max, changes), default=0.0)
+    if not changes or low < 0 < high:
+        return "Other sellers keep their prices; their response to the merger is not simulated."
+    verb, further = ("lowered", "fall") if low < 0 else ("raised", "rise")
     return (
-        "Other sellers keep their prices, which understates the price effect: if they raised "
-        "them as well, prices would rise further."
+        f"Other sellers keep their prices, which understates the price effect: if they {verb} "
+        f"them as well, prices would {further} further."
     )
+
+
+def savings_text(cmcr_range: tuple[float, float]) -> str:
+    """The marginal-cost saving that keeps prices flat, as a range over the demand forms.
+
+    A saving of 100% or more cannot be achieved, so no such percentage is given.
+    """
+    lo, hi = (pct(x, signed=False) for x in cmcr_range)
+    if cmcr_range[0] >= 1:
+        return "none, it would exceed 100%"
+    if cmcr_range[1] >= 1:
+        return f"{lo} to above 100%"
+    return lo if lo == hi else f"{lo} to {hi}"
+
+
+MISSES = {
+    "linear": ("linear demand", "fits every stated margin"),
+    "logit_alm": (
+        "the logit with the outside share from margins",
+        "finds that share from the margins",
+    ),
+}
+"""Demand forms that can miss the stated market elasticity: name in a sentence, and the reason."""
+
+
+def missed_elasticity(rows: list[ModelRow]) -> list[str]:
+    """The kinds of the demand forms that do not have the market elasticity stated."""
+    return [r.kind for r in rows if r.meets_market_elasticity is False]
 
 
 def elasticity_sentence(an: Analysis, rows: list[ModelRow]) -> str | None:
@@ -148,12 +187,15 @@ def elasticity_sentence(an: Analysis, rows: list[ModelRow]) -> str | None:
     what = "the units all listed products sell if their prices rise together by 1%" + (
         " while other sellers keep theirs" if others else ""
     )
-    if any(r.meets_market_elasticity is False for r in rows):
+    missed = missed_elasticity(rows)
+    if missed:
         values = ", ".join(f"{k} {v:.2f}" for k, v in found)
+        reasons = " and ".join(" ".join(MISSES[kind]) for kind in missed)
+        so = "its market elasticity differs" if len(missed) == 1 else "their elasticities differ"
         return (
             f"Market elasticity{' of the listed products alone' if others else ''}: {values}. "
-            "Linear demand fits every stated margin, so its market elasticity differs from the "
-            f"stated {market.market_elasticity:.4g}."
+            f"{reasons[0].upper()}{reasons[1:]}, so {so} from the stated "
+            f"{market.market_elasticity:.4g}."
         )
     if market.market_elasticity is not None:
         text = f"Market elasticity: {market.market_elasticity:.4g} under every demand form"

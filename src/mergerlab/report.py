@@ -13,10 +13,29 @@ from pathlib import Path
 
 from . import __version__
 from .case import Analysis, Case
-from .formatting import amount, in_sentence, join_names, money, pct, points, status_words
+from .formatting import (
+    amount,
+    hhi_ends,
+    in_sentence,
+    join_names,
+    money,
+    pct,
+    points,
+    status_words,
+)
 from .screens import READINGS
 from .sensitivity import SensitivityReport, SensitivityRow, case_sensitivity
-from .summary import ModelRow, Summary, elasticity_sentence, far_from_data, fixed_others, summarize
+from .summary import (
+    MISSES,
+    ModelRow,
+    Summary,
+    elasticity_sentence,
+    far_from_data,
+    fixed_others,
+    missed_elasticity,
+    savings_text,
+    summarize,
+)
 from .terminal import IMPOSSIBLE, end_notes, input_value, nice_ticks
 
 _CSS = """
@@ -423,6 +442,12 @@ def _move(r: tuple[float, float], bold: bool = False) -> str:
     return f"{verb} <b>{text}</b>" if bold else f"{verb} {text}"
 
 
+def _across_forms(s: Summary) -> str:
+    """``across four demand forms`` or ``under one demand form``: the forms with a result."""
+    n = sum(1 for r in s.rows if r.status == "ok")
+    return f"across {_count(n)} demand forms" if n > 1 else "under one demand form"
+
+
 def _saving_clause(case: Case) -> str:
     """Whether amounts are before or after a cost saving assumed in the case."""
     if case.efficiency > 0:
@@ -451,35 +476,34 @@ def _key_figures(an: Analysis, s: Summary) -> str:
             False,
         )
     ]
-    n_ok = len([r for r in s.rows if r.status == "ok"])
     if s.point_range:
         falls = round(s.point_range[0], 3) < 0
         saving = f", {_saving_clause(case)}" if case.efficiency > 0 else ""
-        forms = f"across {_count(n_ok)} demand forms" if n_ok > 1 else "under one demand form"
         cards.append(
             (
                 _range_text(s.point_range, pct)
                 if falls
                 else _short_range(*s.point_range, lambda v: pct(v, signed=False)),
                 f"predicted price {'change' if falls else 'increase'} of the merging firms on "
-                f"average, {forms}{saving}",
+                f"average, {_across_forms(s)}{saving}",
                 True,
             )
         )
     if s.cmcr_range:
-        scale = ""
-        if s.synergy_range and case.market.revenue is not None:
+        value = _short_range(*s.cmcr_range, lambda v: pct(v, signed=False))
+        label = "marginal-cost savings, on average, that would keep prices flat"
+        if s.cmcr_range[0] >= 1:
+            value = "none"
+            label = "marginal-cost saving that keeps prices flat: it would exceed 100%"
+        elif s.cmcr_range[1] >= 1:
+            value = f"from {pct(s.cmcr_range[0], signed=False)}"
+            label = f"to above 100%: {label}"
+        elif s.synergy_range and case.market.revenue is not None:
             money_range = _range_text(
                 s.synergy_range, lambda v: money(v, case.currency, case.revenue_unit)
             )
-            scale = f", or {money_range} {case.period}"
-        cards.append(
-            (
-                _short_range(*s.cmcr_range, lambda v: pct(v, signed=False)),
-                f"marginal-cost savings, on average, that would keep prices flat{scale}",
-                False,
-            )
-        )
+            label += f", or {money_range} {case.period}"
+        cards.append((value, label, False))
     if s.harm_range and case.market.revenue is not None:
         cards.append(
             (
@@ -505,7 +529,8 @@ def _hhi_move(an: Analysis) -> str:
     """The rise in the HHI, as a range where the sizes of other sellers decide a reading."""
     c = an.simulation.concentration
     if any(r.bounds for r in an.simulation.screens):
-        return f"rises to between {points(c.hhi_post)} and {points(c.hhi_post_upper)}"
+        lower, upper = hhi_ends(c.hhi_post, c.hhi_post_upper)
+        return f"rises to between {lower} and {upper}"
     return f"rises from {points(c.hhi_pre)} to {points(c.hhi_post)}"
 
 
@@ -534,10 +559,11 @@ def _screens_section(an: Analysis) -> str:
             "presumption in either direction. "
         )
     shares = an.case.market.shares
+    low, high = hhi_ends(c.hhi_post, c.hhi_post_upper)
     lower = (
         "Other sellers count in the market, but their sizes are unknown, so the HHI level is a "
-        f"lower bound: {points(c.hhi_post)} after the merger if they are many and small, "
-        f"{points(c.hhi_post_upper)} if they are one firm. "
+        f"lower bound: {low} after the merger if they are many and small, {high} if they are one "
+        "firm. "
         if c.others
         else ""
     )
@@ -751,13 +777,18 @@ def _synergy_exhibit(an: Analysis, s: Summary) -> str:
         "Marginal-cost saving, % of marginal cost",
         "Compensating marginal cost reduction by demand form with Monte Carlo bands",
     )
-    title = (
-        f"Keeping prices flat takes average marginal-cost savings of "
-        f"{_range_text(s.cmcr_range, lambda v: pct(v, signed=False))}, depending on the demand form"
-        if len(ok) > 1 and not _same(*s.cmcr_range)
-        else "Keeping prices flat takes average marginal-cost savings of "
-        f"{pct(top.cmcr_average, signed=False)}"
-    )
+    if s.cmcr_range[0] >= 1:
+        title = "No marginal-cost saving keeps prices flat: it would have to exceed 100%"
+    elif len(ok) > 1 and not _same(*s.cmcr_range):
+        title = (
+            f"Keeping prices flat takes average marginal-cost savings of "
+            f"{savings_text(s.cmcr_range)}, depending on the demand form"
+        )
+    else:
+        title = (
+            "Keeping prices flat takes average marginal-cost savings of "
+            f"{pct(top.cmcr_average, signed=False)}"
+        )
     return _exhibit(
         2,
         "Synergies",
@@ -800,8 +831,8 @@ def _synergy_section(an: Analysis, s: Summary) -> str:
         '<section id="synergies" style="margin-top:40px"><h3>Synergies by demand form</h3>'
         "<p>The compensating marginal cost reduction (CMCR, Werden 1996) is the cost saving on the "
         "merging products that makes the pre-merger prices again a post-merger equilibrium. "
-        f"Averaged over the merging products by sales it is <b>{rng_c}</b> of marginal cost across "
-        f"the demand forms, equivalent to <b>{rng_s}</b>{of_what}.</p>"
+        f"Averaged over the merging products by sales it is <b>{rng_c}</b> of marginal cost "
+        f"{_across_forms(s)}, equivalent to <b>{rng_s}</b>{of_what}.</p>"
         f'<table class="fit"><thead><tr><th>Demand form</th>{heads}'
         "<th class='n'>Average CMCR</th>"
         "<th class='n'>Monte Carlo 5-95%</th>"
@@ -1039,8 +1070,11 @@ def _assumptions_section(an: Analysis, s: Summary) -> str:
             ". They agree on the pre-merger point, but imply different market elasticities and "
             "differ in curvature"
         )
-    elif any(r.meets_market_elasticity is False for r in s.rows):
-        calibrated = " and, except for linear demand, to the same market elasticity. They differ in curvature"
+    elif missed := missed_elasticity(s.rows):
+        names = " and ".join(MISSES[kind][0] for kind in missed)
+        calibrated = (
+            f" and, except for {names}, to the same market elasticity. They differ in curvature"
+        )
     else:
         calibrated = " and to the same market elasticity. They differ in curvature"
     fixed = fixed_others(an) or "The outside good keeps its price."
@@ -1089,9 +1123,8 @@ def _summary_section(an: Analysis, s: Summary) -> str:
         rows.append(
             (
                 "Price effect",
-                f"The merging firms' prices {_move(pr, bold=True)} on average across "
-                f"{_count(len([r for r in s.rows if r.status == 'ok']))} demand forms calibrated "
-                f"to the same data"
+                f"The merging firms' prices {_move(pr, bold=True)} on average "
+                f"{_across_forms(s)} calibrated to the same data"
                 f"{', ' + _saving_clause(case) if case.efficiency > 0 else ''}.{band}"
                 f"{' ' + warning if warning else ''}",
             )
@@ -1100,15 +1133,17 @@ def _summary_section(an: Analysis, s: Summary) -> str:
         syn = (
             f", or {_range_text(sr, lambda v: money(v, case.currency, case.revenue_unit))} "
             f"{escape(case.period)}"
-            if sr and case.market.revenue is not None
+            if sr and cr[1] < 1 and case.market.revenue is not None
             else ""
         )
         rows.append(
             (
                 "Synergies to offset",
-                "Keeping prices flat requires marginal-cost savings of "
-                f"<b>{_range_text(cr, lambda v: pct(v, signed=False))}</b> on average over the "
-                f"merging products{syn}.",
+                "<b>No</b> marginal-cost saving keeps prices flat: it would have to exceed 100% on "
+                "average over the merging products."
+                if cr[0] >= 1
+                else "Keeping prices flat requires marginal-cost savings of "
+                f"<b>{savings_text(cr)}</b> on average over the merging products{syn}.",
             )
         )
     if s.harm_range and case.market.revenue is not None:

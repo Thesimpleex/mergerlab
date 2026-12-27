@@ -103,9 +103,9 @@ def _load(path: Path) -> Case:
             hint = hint.replace(f"'{stem}'", f"'{path.with_name(name)}'")
         advice = hint or f"; 'mergerlab init {path}' writes a case file to start from"
         raise CaseError(f"{path}: no such file{advice}") from None
-    except IsADirectoryError:
-        raise CaseError(f"{path} is a folder; give the path of a .toml case file") from None
     except OSError as exc:
+        if path.is_dir():  # Windows raises PermissionError, other systems IsADirectoryError
+            raise CaseError(f"{path} is a folder; give the path of a .toml case file") from None
         raise CaseError(f"{path}: cannot be read ({(exc.strerror or 'error').lower()})") from None
 
 
