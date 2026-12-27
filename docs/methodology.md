@@ -225,6 +225,29 @@ $$
 
 Dollar synergies are $\sum_j \text{CMCR}^{\text{level}}_j\, q_j$ over the merging products.
 
+### Break-even efficiency and CMCR
+
+The break-even efficiency is the one proportional cost saving $e$ on all merging products $j \in S$
+at which their average price does not rise,
+
+$$
+\sum_{j \in S} r_j\left(\frac{p_j(e)}{p^0_j} - 1\right) = 0, \qquad r_j = \frac{p^0_j q^0_j}{\sum_{k \in S} p^0_k q^0_k},
+$$
+
+where $p(e)$ is the full post-merger equilibrium at costs $(1 - e)\,c_j$, rivals' reactions included.
+It is found by a bracketed root search in which every trial value passes the solver gate. It differs
+from the CMCR in two respects:
+
+- The CMCR has one value per product and keeps *every* price at its pre-merger level. The break-even
+  efficiency is one percentage for all and keeps only the *average* there; single prices may move in
+  opposite directions.
+- The CMCR needs margins and diversion ratios at the pre-merger prices only. The break-even
+  efficiency also depends on the curvature of demand and on the rivals' price responses.
+
+If the CMCR is the same percentage for every merging product, for example in a symmetric merger, that
+saving restores all pre-merger prices and the two coincide. If no saving up to 99.9% suffices, the
+result is reported as not reachable.
+
 **First-order approximation** (Jaffe and Weyl 2013). Write the post-merger first-order condition in
 markup form, $h(p) = -\Delta^{-1}_{\text{pre}} F_{\text{post}}(p)$ with $\Delta_{\text{pre}} = \Omega^{\text{pre}} \circ J^{\top}$. At the
 pre-merger prices $h(p^0) = g$ is the pricing pressure,
@@ -276,6 +299,45 @@ set. For nested logit in the example the failures concentrate at high nesting pa
 34% and 65% across the four quarters of the range 0.1 to 0.7), so the effective prior is tilted
 towards low values; `MonteCarloResult.covered_range` reports the range the successful draws cover.
 The bands reflect the assumed ranges, not a posterior; they are a sensitivity analysis.
+
+A range for the outside share can be stated as well. Each draw then rescales the inside shares to the
+drawn total. PCAIDS uses within-market shares only and is unaffected.
+
+### One-at-a-time sensitivity
+
+`sensitivity_analysis` moves one input to each end of its range with the others at their base values,
+recalibrates every demand form that uses it and solves the post-merger equilibrium. The ranges are those
+of the Monte Carlo draws. Two points need care:
+
+- **Diversion ratios** have a Dirichlet distribution, not a range. The diversion $T_i$ from product $i$
+  to the products of the other merging firm is then distributed as $\text{Beta}(\kappa T_i, \kappa(1 - T_i))$
+  with concentration $\kappa$. The ends are its 5th and 95th percentile, for all merging products at
+  once; the diversion to every other destination is scaled so that the total is unchanged. These ends
+  are therefore less extreme than those of the other inputs, which are the limits of their ranges.
+- **Ends that cannot be calibrated** are reported with the reason. A bisection between the base value and
+  the end finds the last value that works. It assumes that calibration fails from one point on.
+
+Interactions between inputs do not show in this analysis; the Monte Carlo bands draw all inputs jointly.
+
+### What shares and one margin identify
+
+`mergerlab quick` runs only the demand forms that its inputs identify:
+
+- **PCAIDS** always. The margin of a single-product firm gives its own-price elasticity, $e = -1/m$. The
+  market elasticity is an assumption (default $-1$).
+- **Logit and CES** if the outside share is known. One margin then fixes $\alpha = 1/(m\,p\,(1 - s))$ or, from the
+  CES margin formula above, $\sigma = (1/m - w)/(1 - w)$. If the shares sum to less than 100% the remainder is
+  taken as the outside good; if they sum to 100% these forms run only with a stated outside share. One
+  margin cannot identify it.
+- **Linear** under two further assumptions, margins of the other firms from the logit fit and
+  diversion proportional to shares, and therefore only where logit runs.
+- **Nested logit** never: nests and the nesting parameter are not among the inputs.
+
+PCAIDS has no outside good: spending that leaves a product goes to the listed firms in proportion to
+their shares, and the market shrinks only through the assumed market elasticity. Logit, CES and linear
+send part of it to the outside good. With the same shares and margin PCAIDS therefore usually gives the
+larger price effect. Heinz / Beech-Nut, with an outside share of 2.2%, is an exception (4.2% against
+5.0% under logit).
 
 ## 7. Concentration-based consumer harm (Koh 2025)
 

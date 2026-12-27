@@ -1,25 +1,66 @@
-"""The README quickstart runs, and its headline numbers match docs/results.json."""
+"""The README commands and code run as printed, and all quoted numbers match docs/results.json."""
 
 import contextlib
 import io
 import json
 import re
+import shlex
 from pathlib import Path
 
 import pytest
 
+from mergerlab.cli import build_parser, main
+
 ROOT = Path(__file__).resolve().parents[1]
-README = (ROOT / "README.md").read_text()
+README = (ROOT / "README.md").read_text(encoding="utf-8")
+DETAILS = (ROOT / "docs" / "results.md").read_text(encoding="utf-8")
 RESULTS = json.loads((ROOT / "docs" / "results.json").read_text())
 
 
-def _blocks(lang: str) -> list[str]:
-    return re.findall(rf"```{lang}\n(.*?)```", README, flags=re.S)
+def _blocks(lang: str, text: str = README) -> list[str]:
+    return re.findall(rf"```{lang}\n(.*?)```", text, flags=re.S)
+
+
+def test_first_command_prints_the_documented_lines(tmp_path, monkeypatch, capsys):
+    command = _blocks("bash")[0].splitlines()[1]
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("COLUMNS", "200")
+    assert main(shlex.split(command)[1:]) == 0
+    printed = " ".join(capsys.readouterr().out.split())
+    for line in _blocks("text")[0].splitlines():
+        assert " ".join(line.split()) in printed, line
+
+
+def test_listed_commands_exist():
+    parser = build_parser()
+    commands = re.findall(r"`mergerlab ([a-z]+)[^`]*`", README)
+    assert set(commands) >= {"demo", "quick", "init", "simulate", "sensitivity", "remedies"}
+    known = next(a for a in parser._actions if a.dest == "command").choices
+    assert set(commands) <= set(known)
+
+
+@pytest.mark.parametrize(
+    "name", ["README.md", "docs/results.md", "docs/case-file.md", "docs/json.md"]
+)
+def test_links_and_pictures_point_to_existing_files_and_headings(name):
+    page = ROOT / name
+    text = page.read_text(encoding="utf-8")
+    targets = re.findall(r"\]\(([^)\s]+)\)", text) + re.findall(r'(?:src|srcset)="([^"]+)"', text)
+    for target in targets:
+        if target.startswith("http"):
+            continue
+        path, _, anchor = target.partition("#")
+        file = (page.parent / path).resolve() if path else page
+        assert file.exists(), target
+        if anchor:
+            headings = re.findall(r"^#+ (.+)$", file.read_text(encoding="utf-8"), flags=re.M)
+            slugs = [re.sub(r"[^\w\- ]", "", h.lower()).strip().replace(" ", "-") for h in headings]
+            assert anchor in slugs, target
 
 
 def test_quickstart_runs_and_prints_the_documented_output():
     code = _blocks("python")[0]
-    expected = _blocks("text")[0]
+    expected = _blocks("text")[1]
     buffer = io.StringIO()
     with contextlib.redirect_stdout(buffer):
         exec(compile(code, "README quickstart", "exec"), {})
@@ -27,10 +68,10 @@ def test_quickstart_runs_and_prints_the_documented_output():
 
 
 def test_convention_trap_snippet_runs():
-    code = _blocks("python")[1]
+    code = _blocks("python", DETAILS)[0]
     buffer = io.StringIO()
     with contextlib.redirect_stdout(buffer):
-        exec(compile(code, "README convention trap", "exec"), {})
+        exec(compile(code, "convention trap", "exec"), {})
     out = buffer.getvalue()
     assert "0.375" in out
     assert "[0.16666667 0.12698413]" in out
@@ -140,5 +181,76 @@ def _headline_strings() -> list[str]:
 
 
 @pytest.mark.parametrize("needle", _headline_strings())
+def test_details_page_matches_results(needle):
+    assert needle in DETAILS
+
+
+def _sensitivity_strings() -> list[str]:
+    sens = RESULTS["sensitivity"]
+    rows = {(r["input"], r["kind"]): r for r in sens["rows"]}
+    be = {b["kind"]: b for b in sens["break_even"]}
+    sigma = rows["sigma", "nested_logit"]
+    logit, nested = rows["margin:Heinz", "logit"], rows["margin:Heinz", "nested_logit"]
+    div = rows["diversion", "linear"]
+    effect, limit = "average_price_change", "limit_average_price_change"
+    heinz, beech = (be["logit"]["price_change_at_break_even"][k] for k in ("Heinz", "Beech-Nut"))
+    return [
+        f"from {_pct(sigma['low'][effect])} at {sigma['low']['value']:.2f} to "
+        f"{_pct(sigma['high'][limit])} at {sigma['high']['limit_value']:.2f}",
+        f"from {_pct(logit['low'][effect])} to {_pct(logit['high'][effect])} under logit",
+        f"from {_pct(nested['low'][effect])} to {_pct(nested['high'][limit])} under nested logit, "
+        f"where {_pct(nested['high']['limit_value'])} is the last margin",
+        f"({_pct(div['low']['value'], 0)} to {_pct(div['high']['value'], 0)}) the effect under "
+        f"linear demand runs from {_pct(div['low'][effect])} to {_pct(div['high'][effect])}",
+        f"is {_pct(be['logit']['uniform_saving'])} under logit and linear, "
+        f"{_pct(be['nested_logit']['uniform_saving'])} under nested logit, "
+        f"{_pct(be['ces']['uniform_saving'])} under CES and {_pct(be['pcaids']['uniform_saving'])}",
+        f"(logit: {_pct(be['logit']['cmcr']['Heinz'])} for Heinz, "
+        f"{_pct(be['logit']['cmcr']['Beech-Nut'])} for Beech-Nut)",
+        f"falls by {_pct(-heinz, 2)} and the Beech-Nut price rises by {_pct(beech, 2)}",
+    ]
+
+
+@pytest.mark.parametrize("needle", _sensitivity_strings())
+def test_sensitivity_section_matches_results(needle):
+    assert needle in DETAILS
+
+
+def test_break_even_rounds_to_the_average_cmcr_as_stated():
+    for b in RESULTS["sensitivity"]["break_even"]:
+        assert _pct(b["uniform_saving"]) == _pct(b["cmcr_average"])
+
+
+def _readme_strings() -> list[str]:
+    dem = RESULTS["demand_forms"]
+    forms = dem["forms"]
+    trap, gate = RESULTS["convention_trap"], RESULTS["solver_gate"]
+    mape = RESULTS["miller_reproduction"]["mape"]
+    rival = [r["rival_response_share_of_simulated"] for r in RESULTS["koh_first_order"]["rows"]]
+    orc = RESULTS["oracles"]
+    lo, mid, hi = dem["ensemble_p05_p50_p95"]
+    fails = sum(not s["naive_passes_gate"] for s in gate["scenarios"])
+    sigma = next(r for r in RESULTS["sensitivity"]["rows"] if r["input"] == "sigma")
+    return [
+        f"{_pct(dem['point_range'][0])} (linear) to {_pct(dem['point_range'][1])} (nested logit)",
+        f"is {_pct(lo)} to {_pct(hi)}, with a median of {_pct(mid)}",
+        f"{_pct(dem['cmcr_range'][0])} (CES) to {_pct(dem['cmcr_range'][1])} (nested logit), or "
+        f"{dem['synergy_range_musd'][0]:.1f} to {dem['synergy_range_musd'][1]:.1f} million USD",
+        f"{_pct(forms['nested_logit']['monte_carlo_failure_share'])} of its Monte Carlo",
+        f"Above {sigma['high']['limit_value']:.2f} nested logit cannot be calibrated",
+        f"{_pct(trap['cmcr_correct_a'])} into {_pct(trap['cmcr_wrong_a'])}",
+        f"in {fails} of {len(gate['scenarios'])} reference scenarios and in "
+        f"{gate['random']['naive_fails_gate']} of {gate['random']['markets']} random",
+        f"median {100 * mape['upp_vs_logit']:.2f} percentage points under logit demand",
+        f"{100 * mape['upp_vs_linear']:.2f} under linear demand",
+        f"{100 * min(rival):.0f}% to {100 * max(rival):.0f}% of the simulated harm",
+        f"deviation {orc['pyblp']['max_rel_error']:.1e}",
+        f"{orc['antitrust']['epstein_rubinfeld_max_abs_error_pct_points']:.1e} percentage points",
+        f"{orc['antitrust']['werden_table1_max_abs_error_pct_points']:.1e}",
+        f"{orc['antitrust']['logit_price_change_max_abs_error_pct_points']:.1e}",
+    ]
+
+
+@pytest.mark.parametrize("needle", _readme_strings())
 def test_readme_number_matches_results(needle):
     assert needle in README
