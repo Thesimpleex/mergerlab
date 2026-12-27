@@ -57,8 +57,11 @@ def calibrate_linear(market: Market, diversion: Diversion | None = None) -> Cali
     omega = market.ownership.matrix
     m = market.lerner
     if not np.all(np.isfinite(m)):
-        missing = np.flatnonzero(~np.isfinite(m)).tolist()
-        raise CalibrationError(f"linear demand needs a margin for every product; missing {missing}")
+        missing = ", ".join(market.labels[i] for i in np.flatnonzero(~np.isfinite(m)))
+        raise CalibrationError(
+            f"linear demand needs a margin for every product; missing for {missing} "
+            '(supply them, or set fill_margins = "logit" in [models.linear])'
+        )
     q = market.quantities()
     if diversion is None:
         if market.shares.has_outside:
@@ -77,8 +80,8 @@ def calibrate_linear(market: Market, diversion: Diversion | None = None) -> Cali
     denom = a - off @ a
     if np.any(denom <= 0):
         raise CalibrationError(
-            "diversion ratios and margins imply a non-negative own-price slope for products "
-            f"{np.flatnonzero(denom <= 0).tolist()}"
+            "diversion ratios and margins imply a non-negative own-price slope for "
+            f"{', '.join(market.labels[i] for i in np.flatnonzero(denom <= 0))}"
         )
     b_diag = -q / denom
     slopes = -(d.T) * b_diag[None, :] + np.diag(b_diag)

@@ -81,11 +81,25 @@ def calibrate(spec: ModelSpec, market: Market) -> Calibration:
     quantity shares, CES and PCAIDS revenue shares; shares with an outside good are
     converted with ``market.outside_price``.
     """
+    try:
+        return _calibrate(spec, market)
+    except CalibrationError as exc:
+        if not exc.implied_margins:
+            raise
+        implied = ", ".join(f"{market.labels[i]} {m:.0%}" for i, m in exc.implied_margins.items())
+        raise CalibrationError(
+            f"the inputs imply Lerner margins outside (0, 1), {implied}, which "
+            "profit-maximising Bertrand pricing under this demand form rules out",
+            exc.implied_margins,
+        ) from exc
+
+
+def _calibrate(spec: ModelSpec, market: Market) -> Calibration:
     kind = spec.kind
     if kind in ("logit", "nested_logit", "ces") and not market.shares.has_outside:
         raise ValueError(
-            f"{MODEL_LABELS[kind]} needs an outside good with a known share; declare "
-            "outside_share (or use logit_alm to calibrate it from margins)"
+            f"{MODEL_LABELS[kind]} needs an outside good with a known share; set "
+            "outside_share in [market] (or use logit_alm to calibrate it from two margins)"
         )
     if kind == "logit":
         return calibrate_logit(market.as_basis(ShareBasis.QUANTITY))

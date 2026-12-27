@@ -118,7 +118,8 @@ def recover_costs(demand: Demand, p: FloatArray, ownership: Ownership | FloatArr
         raise CalibrationError(
             "the calibrated demand implies Lerner margins outside (0, 1) for products "
             f"{bad.tolist()} (margins {np.round(margins[bad], 4).tolist()}); "
-            "the inputs are not consistent with profit-maximising Bertrand pricing"
+            "the inputs are not consistent with profit-maximising Bertrand pricing",
+            {int(i): float(margins[i]) for i in bad},
         )
     return costs
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .._numeric import bracketed_root
 from ..errors import CalibrationError
 from ..market import Market
 from ..supply import recover_costs
@@ -90,22 +91,20 @@ def _implied_margins(sigma: float, w: FloatArray, p: FloatArray, omega: FloatArr
 _LOG_SIGMA_BOUNDS = (-14.0, 10.0)
 
 
-def _sigma_from_margins(
-    margins: FloatArray, firm_shares: FloatArray, tol: float = 1e-15
-) -> float | None:
+def _sigma_from_margins(margins: FloatArray, firm_shares: FloatArray) -> float | None:
     """Elasticity of substitution that fits Lerner margins under block ownership.
 
     A firm with revenue share ``W`` sets the common margin ``1 / (sigma (1 - W) + W)`` on all
     its products, so one margin gives ``sigma = (1 / m - W) / (1 - W)``. With several margins
-    the least-squares ``sigma`` lies between the smallest and the largest of these values; the
+    the least-squares ``sigma`` lies between the smallest and the largest of these values: the
     derivative of the sum of squares is non-positive at the first and non-negative at the
-    second, which brackets the root found here by safeguarded secant and bisection steps.
+    second.
     """
     single = (1.0 / margins - firm_shares) / (1.0 - firm_shares)
     lo, hi = float(np.min(single)), float(np.max(single))
     if not (np.isfinite(lo) and np.isfinite(hi) and lo > 1.0):
         return None
-    if hi - lo <= tol * hi:
+    if hi - lo <= 1e-15 * hi:
         return 0.5 * (lo + hi)
     slope = 1.0 - firm_shares
 
@@ -113,22 +112,7 @@ def _sigma_from_margins(
         fitted = 1.0 / (sigma * slope + firm_shares)
         return -float(np.sum((fitted - margins) * fitted**2 * slope))
 
-    f_lo, f_hi = gradient(lo), gradient(hi)
-    for k in range(200):
-        x = 0.5 * (lo + hi)
-        if k % 3 and f_hi != f_lo:
-            secant = hi - f_hi * (hi - lo) / (f_hi - f_lo)
-            x = secant if lo < secant < hi else x
-        f = gradient(x)
-        if f == 0.0:
-            return x
-        if f < 0:
-            lo, f_lo = x, f
-        else:
-            hi, f_hi = x, f
-        if hi - lo <= tol * hi:
-            break
-    return 0.5 * (lo + hi)
+    return bracketed_root(gradient, lo, hi)
 
 
 def _sigma_by_least_squares(

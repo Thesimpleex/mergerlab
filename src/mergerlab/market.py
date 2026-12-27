@@ -128,6 +128,11 @@ class Market:
             return self
         return replace(self, shares=Shares.within(self.shares.within_values(), self.shares.basis))
 
+    def with_outside_share(self, outside: float) -> Market:
+        """The same market with another outside share; the inside shares are rescaled."""
+        inside = Shares.within(self.shares.within_values(), self.shares.basis)
+        return replace(self, shares=inside.with_outside(outside))
+
     def quantities(self) -> FloatArray:
         """Units sold of each inside product at pre-merger prices."""
         s = self.shares

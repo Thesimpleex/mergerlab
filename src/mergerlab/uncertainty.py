@@ -25,6 +25,7 @@ from .supply import DEFAULT_GATE, solve_bertrand
 from .units import Diversion, FloatArray, Margins, Ownership, ShareBasis
 
 STATUSES = ("ok", "calibration_failed", "solver_failed")
+MARGIN_BOUNDS = (0.02, 0.95)
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,9 @@ class Priors:
         Uniform range for the nesting parameter of nested-logit specifications.
     ``market_elasticity_range``
         Uniform range for the market elasticity of PCAIDS specifications.
+    ``outside_share_range``
+        Uniform range for the share of the outside good (same basis as the market's shares);
+        the inside shares are rescaled. PCAIDS, which uses within-market shares, is unaffected.
     ``diversion_concentration``
         If set, the linear model's diversion ratios are drawn row by row from a Dirichlet
         distribution centred on the share-proportional default with this concentration
@@ -48,11 +52,12 @@ class Priors:
     sigma_range: tuple[float, float] | None = None
     market_elasticity_range: tuple[float, float] | None = None
     diversion_concentration: float | None = None
+    outside_share_range: tuple[float, float] | None = None
 
     def __post_init__(self) -> None:
         if not 0 <= self.margin_halfwidth < 0.5:
             raise ValueError("margin_halfwidth must lie in [0, 0.5)")
-        for name in ("sigma_range", "market_elasticity_range"):
+        for name in ("sigma_range", "market_elasticity_range", "outside_share_range"):
             rng = getattr(self, name)
             if rng is not None and not rng[0] <= rng[1]:
                 raise ValueError(f"{name} must be (low, high) with low <= high")
@@ -62,6 +67,10 @@ class Priors:
             raise ValueError("sigma_range must lie within [0, 1)")
         if self.market_elasticity_range is not None and self.market_elasticity_range[1] >= 0:
             raise ValueError("market_elasticity_range must be negative")
+        if self.outside_share_range is not None and not (
+            self.outside_share_range[0] > 0 and self.outside_share_range[1] < 1
+        ):
+            raise ValueError("outside_share_range must lie strictly between 0 and 1")
         if self.diversion_concentration is not None and not self.diversion_concentration > 0:
             raise ValueError("diversion_concentration must be positive")
 
@@ -85,7 +94,9 @@ class MonteCarloResult:
     def covered_range(
         self, kind: str, parameter: str, quantiles: tuple[float, float] = (0.0, 1.0)
     ) -> tuple[float, float] | None:
-        """Range of a drawn parameter (``sigma`` or ``market_elasticity``) among successful draws.
+        """Range of a drawn parameter among the successful draws of a demand form.
+
+        ``parameter`` is ``sigma``, ``market_elasticity`` or ``outside_share``.
 
         Failures concentrate at extreme parameter values, so this can be much narrower than
         the prior range the draws were taken from.
@@ -163,7 +174,7 @@ def weighted_quantile(
     return np.interp(np.asarray(quantiles, dtype=float), cum, v)
 
 
-def _default_diversion(market: Market) -> FloatArray:
+def default_diversion(market: Market) -> FloatArray:
     """Share-proportional quantity diversions: quantity shares, outside good included."""
     if market.shares.has_outside:
         s = market.as_basis(ShareBasis.QUANTITY).shares.values
@@ -175,7 +186,7 @@ def _default_diversion(market: Market) -> FloatArray:
 
 
 def _draw_diversion(market: Market, concentration: float, rng: np.random.Generator) -> Diversion:
-    base = _default_diversion(market)
+    base = default_diversion(market)
     n = base.shape[0]
     out = np.zeros((n, n))
     for i in range(n):
@@ -221,12 +232,15 @@ def run_monte_carlo(
     kinds = [s.kind for s in specs]
     if len(set(kinds)) != len(kinds):
         raise ValueError("each demand form may appear once in a Monte Carlo run")
+    if priors.outside_share_range is not None and not market.shares.has_outside:
+        raise ValueError("outside_share_range needs a market with an outside good")
     price_change = {k: np.full((draws, n), np.nan) for k in kinds}
     party_change = {k: np.full(draws, np.nan) for k in kinds}
     party_cmcr = {k: np.full(draws, np.nan) for k in kinds}
     status: dict[str, list[str]] = {k: [] for k in kinds}
     sigma_draws = np.full(draws, np.nan)
     eps_draws = np.full(draws, np.nan)
+    outside_draws = np.full(draws, np.nan)
     w_party = weights[list(parties)]
     uses_diversion = any(spec.kind == "linear" for spec in specs)
     eff = np.zeros(n)
@@ -235,7 +249,7 @@ def run_monte_carlo(
     for d in range(draws):
         m = base_margin.copy()
         shift = gen.uniform(-priors.margin_halfwidth, priors.margin_halfwidth, n)
-        m[known] = np.clip(base_margin[known] + shift[known], 0.02, 0.95)
+        m[known] = np.clip(base_margin[known] + shift[known], *MARGIN_BOUNDS)
         sigma = None if priors.sigma_range is None else float(gen.uniform(*priors.sigma_range))
         eps_m = (
             None
@@ -244,13 +258,16 @@ def run_monte_carlo(
         )
         sigma_draws[d] = np.nan if sigma is None else sigma
         eps_draws[d] = np.nan if eps_m is None else eps_m
+        draw_market = replace(market, margins=Margins.lerner(m))
+        if priors.outside_share_range is not None:
+            outside_draws[d] = float(gen.uniform(*priors.outside_share_range))
+            draw_market = draw_market.with_outside_share(outside_draws[d])
         div = None
         if priors.diversion_concentration is not None and uses_diversion:
             try:
-                div = _draw_diversion(market, priors.diversion_concentration, gen)
+                div = _draw_diversion(draw_market, priors.diversion_concentration, gen)
             except ValueError:
                 div = None  # shares cannot be put on a quantity basis: linear fails calibration
-        draw_market = replace(market, margins=Margins.lerner(m))
         for spec in specs:
             changes: dict[str, Any] = {}
             if spec.kind == "nested_logit" and sigma is not None:
@@ -291,5 +308,9 @@ def run_monte_carlo(
         draws,
         seed,
         priors,
-        {"sigma": sigma_draws, "market_elasticity": eps_draws},
+        {
+            "sigma": sigma_draws,
+            "market_elasticity": eps_draws,
+            "outside_share": outside_draws,
+        },
     )
