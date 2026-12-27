@@ -63,7 +63,7 @@ The same exercise for a real deal, with public shares and an assumed margin (`me
   <img alt="Terminal session: mergerlab demo prints the market, the guideline screens and the price effects of five demand forms" src="docs/animations/demo-light.svg" width="900">
 </picture>
 
-The memo is one self-contained HTML file; the one for this case is in [`docs/examples`](docs/examples/heinz_beech_nut_memo.html). It begins like this:
+The memo is one self-contained HTML file. To read [the one for this case](docs/examples/heinz_beech_nut_memo.html), download it and open it in a browser; GitHub shows only its source code. It begins like this:
 
 <img alt="First page of the merger memo: change in concentration, predicted price increase, required cost savings and consumer harm" src="docs/screenshots/memo-summary-light.png" width="700">
 

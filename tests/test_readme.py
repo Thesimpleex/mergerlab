@@ -14,6 +14,7 @@ from mergerlab.cli import build_parser, main
 ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text(encoding="utf-8")
 DETAILS = (ROOT / "docs" / "results.md").read_text(encoding="utf-8")
+PAGES = ["docs/results.md", "docs/case-file.md", "docs/json.md", "docs/methodology.md"]
 RESULTS = json.loads((ROOT / "docs" / "results.json").read_text(encoding="utf-8"))
 
 
@@ -40,10 +41,7 @@ def test_listed_commands_exist():
     assert set(commands) <= set(known)
 
 
-@pytest.mark.parametrize(
-    "name",
-    ["README.md", "docs/results.md", "docs/case-file.md", "docs/json.md", "docs/methodology.md"],
-)
+@pytest.mark.parametrize("name", ["README.md", *PAGES])
 def test_links_and_pictures_point_to_existing_files_and_headings(name):
     page = ROOT / name
     text = page.read_text(encoding="utf-8")
@@ -58,6 +56,19 @@ def test_links_and_pictures_point_to_existing_files_and_headings(name):
             headings = re.findall(r"^#+ (.+)$", file.read_text(encoding="utf-8"), flags=re.M)
             slugs = [re.sub(r"[^\w\- ]", "", h.lower()).strip().replace(" ", "-") for h in headings]
             assert anchor in slugs, target
+
+
+@pytest.mark.parametrize("page", ["README.md", "CHANGELOG.md", *PAGES])
+def test_formulas_are_written_so_that_github_shows_them_unchanged(page):
+    """Between plain dollar signs GitHub drops backslashes and reads underscores as emphasis."""
+    text = (ROOT / page).read_text(encoding="utf-8")
+    text, blocks = re.subn(r"^```math\n[^`$]+\n```$", "", text, flags=re.M)
+    formulas = re.findall(r"\$`([^`]+)`\$", text)
+    assert not [f for f in formulas if re.search(r"[<>&]", f)], "use \\lt and \\gt"
+    rest = re.sub(r"^```.*?^```$|\$`[^`]+`\$|`[^`\n]+`", "", text, flags=re.S | re.M)
+    assert "$" not in rest and "```" not in rest
+    if page == "docs/methodology.md":
+        assert blocks >= 20 and len(formulas) > 190
 
 
 def test_quickstart_runs_and_prints_the_documented_output():

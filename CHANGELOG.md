@@ -16,7 +16,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   an alternative to a known outside share. Logit, nested logit and linear demand derive their outside
   share from it, CES becomes a two-level CES (`TwoLevelCES`), PCAIDS uses it directly. `quick` uses it by
   default (-1), so that at equal prices its demand forms differ in shape only. Linear demand with several
-  stated margins can miss it; the output then lists the elasticity of each form.
+  stated margins and the logit that finds its outside share from the margins can miss it; the output then
+  lists the elasticity of each form and names those that miss it.
 - Other sellers (`other_sellers` in a case file, `Shares.within(..., others=...)`): sellers in the market
   that are not listed. They keep their prices, which understates the price effect, and count in every
   market share, but not in the HHI.
@@ -51,6 +52,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   margin. Before, it was anchored on the first product and failed if that had no margin.
 - Without `revenue`, money amounts are printed as a percentage of the sales of the listed products.
 - Tables fit the width of the terminal, and the HTML memo has a layout for narrow windows.
+- The source archive contains the figures and pictures of the documentation.
 - `simulate` needs less than half the processor time: CES is calibrated in closed form or by a
   one-dimensional search, and the solver switches to Newton steps earlier. The solver gate is
   unchanged at 1e-10, and these changes leave published results the same within solver tolerance. scipy
@@ -75,7 +77,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   "depends on the other sellers". The readings for Heinz / Beech-Nut do not change.
 - The hypothetical monopolist test left out demand forms under which the monopolist's prices rise without
   bound, for example CES and PCAIDS for a candidate market of all firms. This is now a passed test, and a
-  test without a solution is listed as not determined.
+  test without a solution is listed as not determined. It also left out demand forms under which the merger
+  itself has no equilibrium, although the test does not need one; it now covers every calibrated form.
 - The documentation said that the five Heinz / Beech-Nut results differ through the demand form alone. The
   forms also imply different market elasticities, from -0.08 (nested logit) to -1.08 (CES, PCAIDS).
 - Without a stated revenue and with prices other than one, amounts depended on the unit of prices and on
@@ -88,6 +91,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   market. It now looks at the products of the merging firms. Published results do not change.
 - With an assumed cost saving, the memo described amounts as "before any efficiencies" and lower prices as
   a rise by a negative percentage.
+- Where the CMCR is 100% or more, the memo presented it as the saving that keeps prices flat. No saving can
+  exceed 100%, and the memo now says that none keeps prices flat. With a single demand form it no longer
+  reads "across one demand forms".
+- GitHub showed some formulas in `docs/methodology.md` garbled or as source text, because it removes
+  backslashes and reads underscores as emphasis between plain dollar signs. All formulas now use the
+  notation it leaves unchanged.
 - The documentation named `mergersim` as an R package that results had been validated against. It is a
   Stata package, and no comparison has been made. It also said that Koh's Table 1 is reproduced to its
   printed precision; two entries are not (rho1 at sigma 2.5: 0.738, printed 0.73; V0 at sigma 3: 432.50,
