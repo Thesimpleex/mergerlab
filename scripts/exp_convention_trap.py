@@ -31,7 +31,7 @@ from mergerlab import (
     concentration,
     diversion_from_demand,
 )
-from mergerlab.viz import callout, exhibit, save_figure
+from mergerlab.viz import exhibit, save_figure
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -115,80 +115,66 @@ EXHIBIT = 3
 
 
 def plot(res: dict[str, Any]) -> list[Path]:
-    """Exhibit 3: CMCR with the correct quantity diversion and with revenue diversion plugged in."""
-    correct = [100 * res["cmcr_correct_a"], 100 * res["cmcr_correct_b"]]
-    wrong = [100 * res["cmcr_wrong_a"], 100 * res["cmcr_wrong_b"]]
-    w = 0.30
-    gap = 0.02
-    xs = np.arange(2)
+    """CMCR with the correct quantity diversion and with revenue diversion plugged in."""
+    bars = [
+        ("Product A", "quantity diversion", res["cmcr_correct_a"], False),
+        ("Product A", "revenue diversion", res["cmcr_wrong_a"], True),
+        ("Product B", "quantity diversion", res["cmcr_correct_b"], False),
+        ("Product B", "revenue diversion", res["cmcr_wrong_b"], True),
+    ]
+    ys = [4.1, 3.3, 1.8, 1.0]
 
     def build(p: dict[str, str]):
-        fig, ax = plt.subplots(figsize=(8.0, 5.0))
-        right_bars = ax.bar(xs - w / 2 - gap, correct, w, color=p["ink_secondary"], zorder=3)
-        wrong_bars = ax.bar(xs + w / 2 + gap, wrong, w, color=p["accent"], zorder=3)
-        for bars, text in ((right_bars, "Quantity\ndiversion"), (wrong_bars, "Revenue\ndiversion")):
-            for bar in bars:
-                ax.text(
-                    bar.get_x() + bar.get_width() / 2,
-                    1.2,
-                    text,
-                    ha="center",
-                    va="bottom",
-                    fontsize=8.5,
-                    color=p["surface"],
-                    linespacing=1.3,
-                    zorder=4,
-                )
-        for bar in (right_bars[0], right_bars[1], wrong_bars[1]):
-            hot = bar in wrong_bars
+        fig, ax = plt.subplots(figsize=(9.0, 4.9))
+        for y, (_, _, value, wrong) in zip(ys, bars, strict=True):
+            colour = p["accent"] if wrong else p["context_strong"]
+            ax.barh(y, 100 * value, 0.62, color=colour, zorder=3)
             ax.annotate(
-                f"{bar.get_height():.1f}%",
-                (bar.get_x() + bar.get_width() / 2, bar.get_height()),
-                xytext=(0, 5),
+                f"{100 * value:.1f}%",
+                (100 * value, y),
+                xytext=(6, 0),
                 textcoords="offset points",
-                ha="center",
-                va="bottom",
-                fontsize=9.5,
-                fontweight="medium" if hot else "regular",
-                color=p["accent"] if hot else p["ink"],
+                va="center",
+                fontsize=10,
+                fontweight="medium" if wrong else "regular",
+                color=p["accent"] if wrong else p["ink"],
             )
-        top = wrong_bars[0]
-        callout(
-            ax,
-            p,
-            (top.get_x() + top.get_width(), top.get_height()),
-            f"{wrong[0]:.1f}%",
-            f"required for A; with the quantity\ndiversion ratio it is {correct[0]:.1f}%",
-            dx=26,
-            dy=-4,
+        ax.set_yticks(ys)
+        ax.set_yticklabels(
+            [f"{product}, {basis}" for product, basis, _, _ in bars],
+            fontsize=9.5,
+            color=p["ink_secondary"],
         )
-        ax.set_xticks(xs, ["Product A", "Product B"], fontsize=9.5)
-        ax.tick_params(axis="x", length=0, pad=8, labelcolor=p["ink_secondary"])
-        ax.set_xlim(-0.6, 1.6)
-        ax.set_ylim(0, 40)
-        ax.set_yticks([0, 20, 40])
-        ax.set_yticklabels(["0", "20", "40%"])
-        ax.set_xlabel("Epstein-Rubinfeld three-firm example; A and B merge")
+        for tick, (_, _, _, wrong) in zip(ax.get_yticklabels(), bars, strict=True):
+            if wrong:
+                tick.set_color(p["accent"])
+        ax.set_ylim(0.4, 4.7)
+        ax.set_xlim(0, 40)
+        ax.set_xticks(range(0, 41, 10))
+        ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0f}%"))
+        ax.grid(axis="y", visible=False)
+        ax.grid(axis="x", visible=True)
+        ax.set_xlabel("Compensating marginal cost reduction (CMCR), % of marginal cost")
         exhibit(
             fig,
             p,
             kicker=f"Exhibit {EXHIBIT} · Convention trap",
             title=(
                 "A revenue diversion ratio fed into the quantity formula nearly doubles the "
-                "synergy required for product A"
+                "cost saving required for product A"
             ),
             subtitle=(
-                "Compensating marginal cost reduction (CMCR) of the merging products, "
-                "% of marginal cost"
+                "Cost saving that keeps prices flat after A and B merge, by the diversion ratio "
+                "used in Werden's formula"
             ),
             source=(
-                "Source: mergerlab; Epstein and Rubinfeld (2002) example, prices 2.9 / 3.4 / 2.2, "
-                "revenue shares 20 / 30 / 50%."
+                "Source: mergerlab; Epstein and Rubinfeld (2002) three-firm example, prices "
+                "2.9 / 3.4 / 2.2, revenue shares 20 / 30 / 50%."
             ),
-            wrap=60,
-            right_in=0.6,
+            wrap=72,
+            right_in=0.45,
         )
-        fig.subplots_adjust(left=1.0 / 8.0)
+        fig.subplots_adjust(left=2.35 / 9.0)
         return fig
 
     return save_figure(build, ROOT / "docs" / "figures" / "convention_trap")

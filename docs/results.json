@@ -1,8 +1,8 @@
 {
- "generated": "2026-10-04",
+ "generated": "2026-12-27",
  "versions": {
-  "mergerlab": "0.1.0",
-  "numpy": "2.5.3",
+  "mergerlab": "0.2.0",
+  "numpy": "2.5.5",
   "scipy": "1.18.1",
   "rich": "15.0.0",
   "matplotlib": "3.11.2",
@@ -76,22 +76,22 @@
    "logit": {
     "label": "Logit",
     "status": "ok",
-    "price_change_heinz": 0.04770063665107438,
-    "price_change_beech_nut": 0.05361080213570801,
-    "price_change_average": 0.050475531421298715,
+    "price_change_heinz": 0.04770063665108171,
+    "price_change_beech_nut": 0.05361080213571534,
+    "price_change_average": 0.050475531421306036,
     "first_order_average": 0.05104748987017791,
     "band_p05": 0.031870987822633146,
-    "band_p50": 0.04968988490415083,
-    "band_p95": 0.0688598005088579,
+    "band_p50": 0.04968988490415776,
+    "band_p95": 0.06885980050886757,
     "cmcr_average": 0.07977940241677638,
     "cmcr_p05": 0.04493784769478141,
     "cmcr_p50": 0.07813851745928768,
     "cmcr_p95": 0.12361393982044362,
     "synergies_musd": 17.42544459189643,
-    "consumer_harm_musd": 32.15328443696217,
-    "consumer_harm_share": 0.037171427094753955,
-    "gerber_price_change": 0.030893868456520757,
-    "foc_residual": 1.3481400913712868e-15,
+    "consumer_harm_musd": 32.15328443696649,
+    "consumer_harm_share": 0.03717142709475895,
+    "gerber_price_change": 0.030893868456524753,
+    "foc_residual": 2.946216891573333e-14,
     "parameters": {
      "alpha": 4.842615012106537,
      "outside_share": 0.022
@@ -109,7 +109,7 @@
     "monte_carlo_successful_draws": 1000,
     "monte_carlo_failure_share": 0.0,
     "hm_passes": false,
-    "hm_max_increase": 0.0447958377892248
+    "hm_max_increase": 0.04479583778922103
    },
    "nested_logit": {
     "label": "Nested logit",
@@ -118,18 +118,18 @@
     "price_change_beech_nut": 0.1590517665698219,
     "price_change_average": 0.152346879297715,
     "first_order_average": 0.15787464247521626,
-    "band_p05": 0.06108124857908791,
-    "band_p50": 0.11756408902267435,
-    "band_p95": 0.23185469892469612,
+    "band_p05": 0.061081248579088,
+    "band_p50": 0.1175640890226744,
+    "band_p95": 0.23185469892469715,
     "cmcr_average": 0.23762949946828263,
-    "cmcr_p05": 0.08782616695979532,
-    "cmcr_p50": 0.18320981962203456,
+    "cmcr_p05": 0.08782616695979534,
+    "cmcr_p50": 0.18320981962203453,
     "cmcr_p95": 0.3402533667542009,
     "synergies_musd": 52.123354125984456,
-    "consumer_harm_musd": 96.29730509087494,
-    "consumer_harm_share": 0.11132636426690747,
-    "gerber_price_change": 0.09349599434284195,
-    "foc_residual": 2.0785285829893702e-16,
+    "consumer_harm_musd": 96.29730509087506,
+    "consumer_harm_share": 0.11132636426690759,
+    "gerber_price_change": 0.09349599434284217,
+    "foc_residual": 5.057576046530992e-16,
     "parameters": {
      "alpha": 3.5118274350811567,
      "sigma": 0.4,
@@ -164,27 +164,27 @@
     ],
     "monte_carlo_failure_share": 0.284,
     "hm_passes": true,
-    "hm_max_increase": 0.13576291227886172
+    "hm_max_increase": 0.13576291227884307
    },
    "ces": {
     "label": "CES",
     "status": "ok",
     "price_change_heinz": 0.04801960355062396,
-    "price_change_beech_nut": 0.05425039786424235,
-    "price_change_average": 0.05094503746616431,
+    "price_change_beech_nut": 0.054250397864241906,
+    "price_change_average": 0.0509450374661641,
     "first_order_average": 0.051478063232750844,
-    "band_p05": 0.03198781928735342,
-    "band_p50": 0.05013748562801295,
-    "band_p95": 0.07007653079181793,
+    "band_p05": 0.03198781928735115,
+    "band_p50": 0.050137485628012964,
+    "band_p95": 0.07007653079181346,
     "cmcr_average": 0.05681172313242898,
     "cmcr_p05": 0.0366028052102118,
-    "cmcr_p50": 0.055974661079601466,
-    "cmcr_p95": 0.07600374859370991,
+    "cmcr_p50": 0.0559746610796015,
+    "cmcr_p95": 0.07600374859370995,
     "synergies_musd": 12.3972116475837,
-    "consumer_harm_musd": 28.335701575250823,
-    "consumer_harm_share": 0.03275803650318015,
+    "consumer_harm_musd": 28.33570157525071,
+    "consumer_harm_share": 0.032758036503180016,
     "gerber_price_change": 0.024204222809876885,
-    "foc_residual": 2.0465990299027407e-16,
+    "foc_residual": 1.4260570864404774e-15,
     "parameters": {
      "sigma": 4.631961259079903,
      "outside_share": 0.022
@@ -202,7 +202,7 @@
     "monte_carlo_successful_draws": 1000,
     "monte_carlo_failure_share": 0.0,
     "hm_passes": false,
-    "hm_max_increase": 0.048530993708553405
+    "hm_max_increase": 0.04853099370855074
    },
    "linear": {
     "label": "Linear",
@@ -243,21 +243,21 @@
     "label": "PCAIDS",
     "status": "ok",
     "price_change_heinz": 0.04051267680974213,
-    "price_change_beech_nut": 0.04404470417990192,
-    "price_change_average": 0.04217100673353667,
+    "price_change_beech_nut": 0.04404470417990214,
+    "price_change_average": 0.04217100673353678,
     "first_order_average": 0.042620061571165616,
-    "band_p05": 0.025898137356127233,
+    "band_p05": 0.02589813735612376,
     "band_p50": 0.0408392378340655,
-    "band_p95": 0.06514785661148559,
+    "band_p95": 0.0651478566114842,
     "cmcr_average": 0.05860833427485247,
     "cmcr_p05": 0.03742723126443264,
     "cmcr_p50": 0.056439740685668635,
     "cmcr_p95": 0.08449906083311938,
     "synergies_musd": 12.790253946124288,
-    "consumer_harm_musd": 20.119649121464803,
-    "consumer_harm_share": 0.023259709967011336,
-    "gerber_price_change": 0.014700226819006845,
-    "foc_residual": 6.126225202256274e-16,
+    "consumer_harm_musd": 20.11964912146496,
+    "consumer_harm_share": 0.023259709967011516,
+    "gerber_price_change": 0.014700226819007067,
+    "foc_residual": 1.9430622372950888e-16,
     "parameters": {
      "own_elasticity": -4.0,
      "market_elasticity": -1.0
@@ -291,18 +291,369 @@
    52.123354125984456
   ],
   "harm_range_musd": [
-   20.119649121464803,
-   96.29730509087494
+   20.11964912146496,
+   96.29730509087506
   ],
   "ensemble_p05_p50_p95": [
-   0.025884770007310955,
-   0.04937896256524016,
-   0.1668237334405091
+   0.02588477000730467,
+   0.04937896256524704,
+   0.16682373344050958
+  ],
+  "ensemble_cmcr_p05_p50_p95": [
+   0.03851359002538218,
+   0.07092207914269455,
+   0.25753308440857975
   ],
   "failure_share_overall": 0.0568,
   "hm_candidate": [
    "Heinz",
    "Beech-Nut"
+  ]
+ },
+ "sensitivity": {
+  "base": [
+   {
+    "kind": "logit",
+    "label": "Logit",
+    "average_price_change": 0.050475531421306036,
+    "message": null
+   },
+   {
+    "kind": "nested_logit",
+    "label": "Nested logit",
+    "average_price_change": 0.152346879297715,
+    "message": null
+   },
+   {
+    "kind": "ces",
+    "label": "CES",
+    "average_price_change": 0.0509450374661641,
+    "message": null
+   },
+   {
+    "kind": "linear",
+    "label": "Linear",
+    "average_price_change": 0.038833576827808594,
+    "message": null
+   },
+   {
+    "kind": "pcaids",
+    "label": "PCAIDS",
+    "average_price_change": 0.04217100673353678,
+    "message": null
+   }
+  ],
+  "rows": [
+   {
+    "input": "sigma",
+    "label": "Nesting parameter",
+    "kind": "nested_logit",
+    "form": "Nested logit",
+    "base_value": 0.4,
+    "base_average_price_change": 0.152346879297715,
+    "low": {
+     "value": 0.1,
+     "average_price_change": 0.0675110537120604,
+     "status": "ok",
+     "message": null,
+     "limit_value": null,
+     "limit_average_price_change": null
+    },
+    "high": {
+     "value": 0.7,
+     "average_price_change": null,
+     "status": "calibration_failed",
+     "message": "the inputs imply Lerner margins outside (0, 1), Gerber 137%, which profit-maximising Bertrand pricing under this demand form rules out",
+     "limit_value": 0.5500654280185702,
+     "limit_average_price_change": 0.2368579353385104
+    },
+    "swing": 0.16934688162645
+   },
+   {
+    "input": "margin:Heinz",
+    "label": "Margin of Heinz",
+    "kind": "nested_logit",
+    "form": "Nested logit",
+    "base_value": 0.25,
+    "base_average_price_change": 0.152346879297715,
+    "low": {
+     "value": 0.15,
+     "average_price_change": 0.09140812757862922,
+     "status": "ok",
+     "message": null,
+     "limit_value": null,
+     "limit_average_price_change": null
+    },
+    "high": {
+     "value": 0.35,
+     "average_price_change": null,
+     "status": "calibration_failed",
+     "message": "the inputs imply Lerner margins outside (0, 1), Gerber 114%, which profit-maximising Bertrand pricing under this demand form rules out",
+     "limit_value": 0.30728489756584165,
+     "limit_average_price_change": 0.18725558079789603
+    },
+    "swing": 0.09584745321926681
+   },
+   {
+    "input": "diversion",
+    "label": "Diversion between the parties",
+    "kind": "linear",
+    "form": "Linear",
+    "base_value": 0.19547084399801806,
+    "base_average_price_change": 0.038833576827808594,
+    "low": {
+     "value": 0.09091186453975436,
+     "average_price_change": 0.015986198061338084,
+     "status": "ok",
+     "message": null,
+     "limit_value": null,
+     "limit_average_price_change": null
+    },
+    "high": {
+     "value": 0.32339857696045204,
+     "average_price_change": 0.07640642984054667,
+     "status": "ok",
+     "message": null,
+     "limit_value": null,
+     "limit_average_price_change": null
+    },
+    "swing": 0.06042023177920859
+   },
+   {
+    "input": "margin:Heinz",
+    "label": "Margin of Heinz",
+    "kind": "ces",
+    "form": "CES",
+    "base_value": 0.25,
+    "base_average_price_change": 0.0509450374661641,
+    "low": {
+     "value": 0.15,
+     "average_price_change": 0.030385544757459818,
+     "status": "ok",
+     "message": null,
+     "limit_value": null,
+     "limit_average_price_change": null
+    },
+    "high": {
+     "value": 0.35,
+     "average_price_change": 0.07198380412721567,
+     "status": "ok",
+     "message": null,
+     "limit_value": null,
+     "limit_average_price_change": null
+    },
+    "swing": 0.04159825936975585
+   },
+   {
+    "input": "margin:Heinz",
+    "label": "Margin of Heinz",
+    "kind": "logit",
+    "form": "Logit",
+    "base_value": 0.25,
+    "base_average_price_change": 0.050475531421306036,
+    "low": {
+     "value": 0.15,
+     "average_price_change": 0.030285318852779197,
+     "status": "ok",
+     "message": null,
+     "limit_value": null,
+     "limit_average_price_change": null
+    },
+    "high": {
+     "value": 0.35,
+     "average_price_change": 0.07066574398982811,
+     "status": "ok",
+     "message": null,
+     "limit_value": null,
+     "limit_average_price_change": null
+    },
+    "swing": 0.04038042513704891
+   },
+   {
+    "input": "margin:Heinz",
+    "label": "Margin of Heinz",
+    "kind": "pcaids",
+    "form": "PCAIDS",
+    "base_value": 0.25,
+    "base_average_price_change": 0.04217100673353678,
+    "low": {
+     "value": 0.15,
+     "average_price_change": 0.02493691344344114,
+     "status": "ok",
+     "message": null,
+     "limit_value": null,
+     "limit_average_price_change": null
+    },
+    "high": {
+     "value": 0.35,
+     "average_price_change": 0.06043929976546277,
+     "status": "ok",
+     "message": null,
+     "limit_value": null,
+     "limit_average_price_change": null
+    },
+    "swing": 0.03550238632202163
+   },
+   {
+    "input": "margin:Heinz",
+    "label": "Margin of Heinz",
+    "kind": "linear",
+    "form": "Linear",
+    "base_value": 0.25,
+    "base_average_price_change": 0.038833576827808594,
+    "low": {
+     "value": 0.15,
+     "average_price_change": 0.023300146096685136,
+     "status": "ok",
+     "message": null,
+     "limit_value": null,
+     "limit_average_price_change": null
+    },
+    "high": {
+     "value": 0.35,
+     "average_price_change": 0.05436700755893206,
+     "status": "ok",
+     "message": null,
+     "limit_value": null,
+     "limit_average_price_change": null
+    },
+    "swing": 0.031066861462246926
+   },
+   {
+    "input": "market_elasticity",
+    "label": "Market elasticity",
+    "kind": "pcaids",
+    "form": "PCAIDS",
+    "base_value": -1.0,
+    "base_average_price_change": 0.04217100673353678,
+    "low": {
+     "value": -1.5,
+     "average_price_change": 0.03373215911404801,
+     "status": "ok",
+     "message": null,
+     "limit_value": null,
+     "limit_average_price_change": null
+    },
+    "high": {
+     "value": -0.5,
+     "average_price_change": 0.053357373804935916,
+     "status": "ok",
+     "message": null,
+     "limit_value": null,
+     "limit_average_price_change": null
+    },
+    "swing": 0.019625214690887904
+   }
+  ],
+  "break_even": [
+   {
+    "kind": "logit",
+    "label": "Logit",
+    "status": "ok",
+    "message": null,
+    "average_price_change_without_saving": 0.050475531421306036,
+    "uniform_saving": 0.07979827239262348,
+    "uniform_saving_amount": 17.426481610634664,
+    "uniform_saving_share_of_sales": 0.020146221515184585,
+    "price_change_at_break_even": {
+     "Heinz": -0.0025534629614893944,
+     "Beech-Nut": 0.0028850815279160003
+    },
+    "cmcr": {
+     "Heinz": 0.07638888888888884,
+     "Beech-Nut": 0.08361024237685709
+    },
+    "cmcr_average": 0.07977940241677638,
+    "cmcr_amount": 17.42544459189643,
+    "cmcr_share_of_sales": 0.02014502264959125
+   },
+   {
+    "kind": "nested_logit",
+    "label": "Nested logit",
+    "status": "ok",
+    "message": null,
+    "average_price_change_without_saving": 0.152346879297715,
+    "uniform_saving": 0.2377004537664647,
+    "uniform_saving_amount": 52.127285204520234,
+    "uniform_saving_share_of_sales": 0.06026275746187311,
+    "price_change_at_break_even": {
+     "Heinz": -0.004523646027939088,
+     "Beech-Nut": 0.005111132525074336
+    },
+    "cmcr": {
+     "Heinz": 0.23165085817524864,
+     "Beech-Nut": 0.2443845876824898
+    },
+    "cmcr_average": 0.23762949946828263,
+    "cmcr_amount": 52.123354125984456,
+    "cmcr_share_of_sales": 0.06025821286240978
+   },
+   {
+    "kind": "ces",
+    "label": "CES",
+    "status": "ok",
+    "message": null,
+    "average_price_change_without_saving": 0.0509450374661641,
+    "uniform_saving": 0.05682353757277649,
+    "uniform_saving_amount": 12.397988370736103,
+    "uniform_saving_share_of_sales": 0.014332934532642895,
+    "price_change_at_break_even": {
+     "Heinz": -0.002783622179322376,
+     "Beech-Nut": 0.0031451315532604607
+    },
+    "cmcr": {
+     "Heinz": 0.05418719211822672,
+     "Beech-Nut": 0.05977710233029385
+    },
+    "cmcr_average": 0.05681172313242898,
+    "cmcr_amount": 12.3972116475837,
+    "cmcr_share_of_sales": 0.014332036586801968
+   },
+   {
+    "kind": "linear",
+    "label": "Linear",
+    "status": "ok",
+    "message": null,
+    "average_price_change_without_saving": 0.038833576827808594,
+    "uniform_saving": 0.07979352374022214,
+    "uniform_saving_amount": 17.42544459189647,
+    "uniform_saving_share_of_sales": 0.020145022649591296,
+    "price_change_at_break_even": {
+     "Heinz": -0.001276738069249883,
+     "Beech-Nut": 0.0014425482081135144
+    },
+    "cmcr": {
+     "Heinz": 0.07638888888888899,
+     "Beech-Nut": 0.08361024237685695
+    },
+    "cmcr_average": 0.0797794024167764,
+    "cmcr_amount": 17.42544459189644,
+    "cmcr_share_of_sales": 0.02014502264959126
+   },
+   {
+    "kind": "pcaids",
+    "label": "PCAIDS",
+    "status": "ok",
+    "message": null,
+    "average_price_change_without_saving": 0.04217100673353678,
+    "uniform_saving": 0.05861322241682104,
+    "uniform_saving_amount": 12.789425262261513,
+    "uniform_saving_share_of_sales": 0.014785462730938169,
+    "price_change_at_break_even": {
+     "Heinz": -0.0016011168873321102,
+     "Beech-Nut": 0.0018090541454272024
+    },
+    "cmcr": {
+     "Heinz": 0.05591866376180107,
+     "Beech-Nut": 0.06164731264674172
+    },
+    "cmcr_average": 0.05860833427485247,
+    "cmcr_amount": 12.790253946124288,
+    "cmcr_share_of_sales": 0.014786420746964497
+   }
+  ],
+  "not_varied": [
+   "outside share (no outside_share_range)"
   ]
  },
  "solver_gate": {
@@ -311,28 +662,28 @@
     "name": "logit_6_merge_01",
     "sigma": null,
     "pyblp_effect": 0.15271126953993885,
-    "gated_effect": 0.1527112695399322,
-    "gated_residual": 1.659194984207416e-14,
+    "gated_effect": 0.15271126953994085,
+    "gated_residual": 2.039241551738011e-14,
     "naive_effect": 0.15271126953994285,
-    "naive_residual": 6.797471839126756e-15,
+    "naive_residual": 6.631679843050494e-15,
     "naive_passes_gate": true
    },
    {
     "name": "logit_5_multiproduct",
     "sigma": null,
     "pyblp_effect": 0.2737388960992573,
-    "gated_effect": 0.27373889609924085,
-    "gated_residual": 4.552401539963072e-14,
+    "gated_effect": 0.2737388960992577,
+    "gated_residual": 3.2140233102046784e-16,
     "naive_effect": 0.13935464677719045,
-    "naive_residual": 0.7769679049786811,
+    "naive_residual": 0.7769679049786812,
     "naive_passes_gate": false
    },
    {
     "name": "nested_0.6_6_merge_01_same_nest",
     "sigma": 0.6,
     "pyblp_effect": 0.43486125049665736,
-    "gated_effect": 0.4348612504966607,
-    "gated_residual": 3.998763869067116e-16,
+    "gated_effect": 0.43486125049666047,
+    "gated_residual": 8.4045869305021095e-16,
     "naive_effect": 1.4888269326286263,
     "naive_residual": 6.600469055183081,
     "naive_passes_gate": false
@@ -341,8 +692,8 @@
     "name": "nested_0.3_6_merge_across_nests",
     "sigma": 0.3,
     "pyblp_effect": 0.09439788849720832,
-    "gated_effect": 0.09439788849720299,
-    "gated_residual": 2.057722611182116e-14,
+    "gated_effect": 0.0943978884972112,
+    "gated_residual": 6.571191990803862e-15,
     "naive_effect": 0.0943978884972112,
     "naive_residual": 9.154732850173894e-15,
     "naive_passes_gate": true
@@ -351,8 +702,8 @@
     "name": "nested_0.85_7_three_nests",
     "sigma": 0.85,
     "pyblp_effect": 1.3086039602471655,
-    "gated_effect": 1.3086039602472184,
-    "gated_residual": 1.5780436009902451e-15,
+    "gated_effect": 1.308603960247217,
+    "gated_residual": 1.1929640495889889e-15,
     "naive_effect": 1.4181998873931572,
     "naive_residual": 8.317797113042015,
     "naive_passes_gate": false
@@ -407,7 +758,7 @@
    "naive_residual": [
     2.7191484864633924,
     1.7975070847979622,
-    0.6983670305297498,
+    0.6983670305297497,
     3.149920242945877,
     0.8177305381100087,
     5.626591233026755,
@@ -425,7 +776,7 @@
     10.85582260875651,
     6.599213387975589,
     10.856403481998962,
-    6.600285181164958,
+    6.600285181164959,
     10.856488431446563,
     6.600442138552867,
     10.856500864400727,
@@ -492,7 +843,7 @@
    ],
    "zeta_residual": [
     2.7191484864633924,
-    0.9886649725147989,
+    0.9886649725147991,
     0.13731519908561177,
     0.05202604625783528,
     0.023232345342590544,
@@ -501,12 +852,12 @@
     0.0019994416020195963,
     0.0008938161986929067,
     0.00040006400729344677,
-    0.00017919876351120287,
+    0.00017919876351137399,
     8.0298610343157e-05,
     3.598946023953158e-05,
     1.613226668877936e-05,
     7.2317888564606014e-06,
-    3.2420047492030226e-06,
+    3.242004749374138e-06,
     1.4534224621348833e-06,
     6.515926760778622e-07,
     2.9212192952752456e-07,
@@ -563,7 +914,7 @@
    "hhi_post": 1931.3008021460455,
    "delta_hhi": 326.04021032855076,
    "upp": 0.07212077292721288,
-   "effect_logit": 0.06415442855927322,
+   "effect_logit": 0.06415442855927134,
    "effect_linear": 0.047997414008533745
   },
   "medians_published": {
@@ -586,14 +937,14 @@
    "below_100": 0.19
   },
   "mape": {
-   "upp_vs_logit": 0.0064322498006883985,
+   "upp_vs_logit": 0.0064322498006782955,
    "upp_vs_linear": 0.021239403881565852,
-   "foa_vs_logit": 0.0004511156315030844,
+   "foa_vs_logit": 0.0004511156315045277,
    "foa_vs_linear": 6.938893903907228e-17,
-   "foa_linear_passthrough_vs_logit_truth": 0.013123956737925489,
+   "foa_linear_passthrough_vs_logit_truth": 0.013123956737930929,
    "foa_logit_passthrough_vs_linear_truth": 0.013530154554593802,
-   "logit_simulation_vs_linear": 0.013123956737925546,
-   "linear_simulation_vs_logit": 0.013123956737925546
+   "logit_simulation_vs_linear": 0.013123956737930986,
+   "linear_simulation_vs_logit": 0.013123956737930986
   },
   "mape_published": {
    "upp_vs_logit": 0.006,
@@ -601,14 +952,14 @@
    "logit_simulation_vs_linear": 0.014,
    "linear_simulation_vs_logit": 0.014
   },
-  "correlation_upp_logit_effect": 0.9961880390217163,
+  "correlation_upp_logit_effect": 0.9961880390217169,
   "correlation_upp_delta_hhi": 0.5130204964026848,
-  "correlation_logit_effect_delta_hhi": 0.4499748977312752,
+  "correlation_logit_effect_delta_hhi": 0.44997489773128946,
   "share_upp_overstates_logit_effect": 1.0,
   "logit_effect_quantiles_5_50_95": [
-   0.005975651588426202,
-   0.06415442855927322,
-   0.19972486124035113
+   0.005975651588430887,
+   0.06415442855927134,
+   0.19972486124035713
   ],
   "linear_effect_quantiles_5_50_95": [
    0.004564740829634628,
@@ -634,14 +985,14 @@
     "delta_hhi": 0.053592,
     "harm_first_order_musd": 37.68365852046024,
     "harm_rho2_one_musd": 34.58280926185371,
-    "harm_exact_rivals_fixed_musd": 40.04940294768187,
-    "harm_simulated_musd": 58.801618855534,
-    "first_order_share_of_exact_rivals_fixed": 0.9409293459302728,
-    "first_order_share_of_simulated": 0.6408609023680598,
-    "rival_response_musd": 18.752215907852133,
-    "rival_response_share_of_simulated": 0.31890645653690713,
-    "curvature_gap_musd": 2.365744427221628,
-    "gerber_price_change_simulated": 0.029940004184425995,
+    "harm_exact_rivals_fixed_musd": 40.04940294764958,
+    "harm_simulated_musd": 58.80161885548978,
+    "first_order_share_of_exact_rivals_fixed": 0.9409293459310314,
+    "first_order_share_of_simulated": 0.6408609023685418,
+    "rival_response_musd": 18.752215907840196,
+    "rival_response_share_of_simulated": 0.31890645653694394,
+    "curvature_gap_musd": 2.365744427189341,
+    "gerber_price_change_simulated": 0.02994000418440823,
     "implied_heinz_margin": 0.7077140835102619,
     "published": {
      "rho1": 0.37,
@@ -652,28 +1003,28 @@
    },
    {
     "sigma": 2.0,
-    "phi": 2.0,
-    "v0_musd": 865.0,
-    "rho1": 0.593331664093585,
-    "rho2": 1.0353428749118918,
+    "phi": 2.0000000000000004,
+    "v0_musd": 865.0000000000002,
+    "rho1": 0.5933316640935847,
+    "rho2": 1.035342874911893,
     "delta_hhi": 0.053592,
-    "harm_first_order_musd": 28.477233555350463,
-    "harm_rho2_one_musd": 27.505123418919446,
-    "harm_exact_rivals_fixed_musd": 29.13837288283878,
-    "harm_simulated_musd": 50.91976762696527,
-    "first_order_share_of_exact_rivals_fixed": 0.9773103553123346,
-    "first_order_share_of_simulated": 0.5592569424898544,
-    "rival_response_musd": 21.781394744126487,
-    "rival_response_share_of_simulated": 0.42775911515730974,
-    "curvature_gap_musd": 0.6611393274883177,
-    "gerber_price_change_simulated": 0.034252883297654524,
+    "harm_first_order_musd": 28.477233555350487,
+    "harm_rho2_one_musd": 27.505123418919442,
+    "harm_exact_rivals_fixed_musd": 29.138372882835824,
+    "harm_simulated_musd": 50.919767626961175,
+    "first_order_share_of_exact_rivals_fixed": 0.9773103553124346,
+    "first_order_share_of_simulated": 0.5592569424898998,
+    "rival_response_musd": 21.78139474412535,
+    "rival_response_share_of_simulated": 0.4277591151573218,
+    "curvature_gap_musd": 0.661139327485337,
+    "gerber_price_change_simulated": 0.03425288329765186,
     "implied_heinz_margin": 0.547645125958379,
     "published": {
      "rho1": 0.59,
      "rho2": 1.04,
      "harm": 28.48
     },
-    "abs_diff_to_published_musd": 0.0027664446495379025
+    "abs_diff_to_published_musd": 0.0027664446495130335
    },
    {
     "sigma": 2.5,
@@ -684,13 +1035,13 @@
     "delta_hhi": 0.053592,
     "harm_first_order_musd": 22.868898506527696,
     "harm_rho2_one_musd": 22.812216859231096,
-    "harm_exact_rivals_fixed_musd": 22.897753987273973,
-    "harm_simulated_musd": 44.25864159198318,
-    "first_order_share_of_exact_rivals_fixed": 0.9987398117403867,
-    "first_order_share_of_simulated": 0.5167103572078469,
-    "rival_response_musd": 21.360887604709205,
-    "rival_response_share_of_simulated": 0.4826376688564799,
-    "curvature_gap_musd": 0.02885548074627664,
+    "harm_exact_rivals_fixed_musd": 22.89775398727363,
+    "harm_simulated_musd": 44.25864159198295,
+    "first_order_share_of_exact_rivals_fixed": 0.9987398117404016,
+    "first_order_share_of_simulated": 0.5167103572078495,
+    "rival_response_musd": 21.36088760470932,
+    "rival_response_share_of_simulated": 0.48263766885648496,
+    "curvature_gap_musd": 0.02885548074593558,
     "gerber_price_change_simulated": 0.03331088679583316,
     "implied_heinz_margin": 0.44662795891022783,
     "published": {
@@ -710,13 +1061,13 @@
     "harm_first_order_musd": 19.09979613662545,
     "harm_rho2_one_musd": 19.47999099056699,
     "harm_exact_rivals_fixed_musd": 18.85813018904389,
-    "harm_simulated_musd": 38.93982251326395,
+    "harm_simulated_musd": 38.93982251325804,
     "first_order_share_of_exact_rivals_fixed": 1.012814947460802,
-    "first_order_share_of_simulated": 0.490495202696919,
-    "rival_response_musd": 20.081692324220057,
-    "rival_response_share_of_simulated": 0.5157109362113732,
+    "first_order_share_of_simulated": 0.4904952026969935,
+    "rival_response_musd": 20.081692324214146,
+    "rival_response_share_of_simulated": 0.5157109362112997,
     "curvature_gap_musd": -0.24166594758155924,
-    "gerber_price_change_simulated": 0.031148971957655425,
+    "gerber_price_change_simulated": 0.031148971957651428,
     "implied_heinz_margin": 0.3770739064856712,
     "published": {
      "rho1": 0.84,
@@ -731,32 +1082,32 @@
   "revenue_musd": 1000.0,
   "models": {
    "logit": {
-    "baseline_harm_musd": 71.56372672703208,
-    "baseline_max_price_change": 0.11676217633598784,
+    "baseline_harm_musd": 71.56372672703804,
+    "baseline_max_price_change": 0.1167621763359954,
     "options": [
      {
       "divested": "b1",
-      "remaining_harm_musd": 2.947765909465943,
-      "remaining_share_of_baseline": 0.041190782597302474,
-      "max_price_change": 0.019635287997803008
+      "remaining_harm_musd": 2.9477659094736737,
+      "remaining_share_of_baseline": 0.041190782597407063,
+      "max_price_change": 0.01963528799781078
      },
      {
       "divested": "a1",
-      "remaining_harm_musd": 5.287743072256603,
-      "remaining_share_of_baseline": 0.07388859292397976,
-      "max_price_change": 0.029380556725991047
+      "remaining_harm_musd": 5.287743072269109,
+      "remaining_share_of_baseline": 0.07388859292414834,
+      "max_price_change": 0.02938055672600348
      },
      {
       "divested": "a2",
-      "remaining_harm_musd": 29.33040145475553,
-      "remaining_share_of_baseline": 0.4098501125665446,
-      "max_price_change": 0.07161715231715116
+      "remaining_harm_musd": 29.330401454771106,
+      "remaining_share_of_baseline": 0.40985011256672804,
+      "max_price_change": 0.07161715231717114
      },
      {
       "divested": "b2",
-      "remaining_harm_musd": 37.31208841150078,
-      "remaining_share_of_baseline": 0.5213826908962068,
-      "max_price_change": 0.08149831297301224
+      "remaining_harm_musd": 37.31208841150192,
+      "remaining_share_of_baseline": 0.5213826908961793,
+      "max_price_change": 0.08149831297301935
      }
     ]
    },
@@ -766,20 +1117,20 @@
     "options": [
      {
       "divested": "a1",
-      "remaining_harm_musd": 4.631663419680308,
-      "remaining_share_of_baseline": 0.060115333648138036,
-      "max_price_change": 0.03374759917066905
+      "remaining_harm_musd": 4.631663419675306,
+      "remaining_share_of_baseline": 0.060115333648073116,
+      "max_price_change": 0.033747599170668385
      },
      {
       "divested": "b1",
-      "remaining_harm_musd": 5.529280753422654,
-      "remaining_share_of_baseline": 0.07176569780823448,
-      "max_price_change": 0.03620600859858114
+      "remaining_harm_musd": 5.529280753422199,
+      "remaining_share_of_baseline": 0.07176569780822858,
+      "max_price_change": 0.036206008598572925
      },
      {
       "divested": "a2",
-      "remaining_harm_musd": 28.052612502095826,
-      "remaining_share_of_baseline": 0.36410075764568817,
+      "remaining_harm_musd": 28.0526125020956,
+      "remaining_share_of_baseline": 0.3641007576456852,
       "max_price_change": 0.07534620709344453
      },
      {
@@ -798,50 +1149,50 @@
    "scenarios": [
     {
      "name": "logit_6_merge_01",
-     "max_rel_error_pre": 5.773159728050814e-15,
-     "max_rel_error_post": 7.327471962526033e-15,
+     "max_rel_error_pre": 1.3322676295501878e-15,
+     "max_rel_error_post": 6.994405055138486e-15,
      "largest_price_effect": 0.15271126953993885,
-     "residual": 1.657919960762624e-14
+     "residual": 2.0558207513456368e-14
     },
     {
      "name": "logit_5_multiproduct",
-     "max_rel_error_pre": 1.2212453270876722e-14,
-     "max_rel_error_post": 1.6431300764452317e-14,
+     "max_rel_error_pre": 3.1086244689504383e-15,
+     "max_rel_error_post": 6.661338147750939e-16,
      "largest_price_effect": 0.2737388960992573,
-     "residual": 4.5317728673885175e-14
+     "residual": 8.996840988069474e-16
     },
     {
      "name": "nested_0.6_6_merge_01_same_nest",
-     "max_rel_error_pre": 2.531308496145357e-14,
+     "max_rel_error_pre": 1.1102230246251565e-15,
      "max_rel_error_post": 2.4424906541753444e-15,
      "largest_price_effect": 0.43486125049665736,
-     "residual": 3.998763869067116e-16
+     "residual": 8.4045869305021095e-16
     },
     {
      "name": "nested_0.3_6_merge_across_nests",
-     "max_rel_error_pre": 1.1102230246251565e-14,
-     "max_rel_error_post": 7.549516567451064e-15,
+     "max_rel_error_pre": 4.218847493575595e-15,
+     "max_rel_error_post": 2.6645352591003757e-15,
      "largest_price_effect": 0.09439788849720832,
-     "residual": 2.057722611182116e-14
+     "residual": 6.571191990803862e-15
     },
     {
      "name": "nested_0.85_7_three_nests",
      "max_rel_error_pre": 3.9968028886505635e-15,
-     "max_rel_error_post": 2.3092638912203256e-14,
+     "max_rel_error_post": 2.2426505097428162e-14,
      "largest_price_effect": 1.3086039602471655,
-     "residual": 1.5780436009902451e-15
+     "residual": 1.1929640495889889e-15
     }
    ],
-   "max_rel_error": 2.531308496145357e-14
+   "max_rel_error": 2.2426505097428162e-14
   },
   "antitrust": {
    "antitrust_version": "0.99.33",
    "r_version": "R version 4.6.0 (2026-04-24)",
    "epstein_rubinfeld": {
     "price_change_pct": [
-     13.76386080025631,
-     10.753896909316584,
-     4.059589367133842
+     13.763860800255468,
+     10.753896909316406,
+     4.0595893671337535
     ],
     "price_change_pct_r": [
      13.7638607932839,
@@ -857,13 +1208,13 @@
      12.6984126984127
     ]
    },
-   "epstein_rubinfeld_max_abs_error_pct_points": 7.189516537664531e-09,
+   "epstein_rubinfeld_max_abs_error_pct_points": 7.189694173348471e-09,
    "pcaids_market_elasticities": [
     -1.5,
     -0.7,
     -2.5
    ],
-   "pcaids_market_elasticity_max_abs_error_pct_points": 9.933968314612684e-07,
+   "pcaids_market_elasticity_max_abs_error_pct_points": 9.933967852759906e-07,
    "share_diversion_cmcr_max_abs_error_pct_points": 7.283063041541027e-14,
    "werden_table1_cells": 20,
    "werden_table1_range_pct": [
@@ -874,14 +1225,15 @@
    "cmcr_bertrand_doc_max_abs_error_pct_points": 2.842170943040401e-14,
    "logit_alpha": 2.941176470588235,
    "logit_alpha_r": 2.9411811157484,
-   "logit_price_change_max_abs_error_pct_points": 1.439531936320293e-05
+   "logit_price_change_max_abs_error_pct_points": 1.4395318208570984e-05
   }
  },
  "runtime_seconds": {
   "convention_trap": 0.0,
-  "demand_forms": 4.1,
-  "solver_gate": 32.6,
-  "miller_reproduction": 2.8,
+  "demand_forms": 1.3,
+  "sensitivity": 0.2,
+  "solver_gate": 24.6,
+  "miller_reproduction": 1.8,
   "koh_first_order": 0.0,
   "divestiture": 0.0,
   "oracles": 0.0

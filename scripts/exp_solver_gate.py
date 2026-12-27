@@ -23,6 +23,7 @@ from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.patheffects import withStroke
 from rich import box
 from rich.console import Console
 from rich.table import Table
@@ -30,7 +31,7 @@ from rich.text import Text
 
 from mergerlab import EquilibriumNotFound, NestedLogit, Ownership, solve_bertrand
 from mergerlab.supply import markup_matrix, scaled_residual
-from mergerlab.viz import callout, exhibit, save_figure
+from mergerlab.viz import exhibit, save_figure
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "data" / "pyblp_merger.json"
@@ -201,107 +202,65 @@ LABELS = {
 
 
 def plot(res: dict[str, Any]) -> list[Path]:
-    """Exhibit 5: equilibrium and textbook-iteration price increase in the pyblp scenarios."""
+    """Equilibrium and textbook-iteration price increase in the pyblp scenarios."""
     sc = sorted(res["scenarios"], key=lambda s: -s["gated_effect"])
     n = len(sc)
     agreement = max(abs(s["gated_effect"] - s["pyblp_effect"]) for s in sc)
     assert agreement < 1e-13
     pyblp_version = json.loads(FIXTURE.read_text())["pyblp_version"]
     failing = [s for s in sc if not s["naive_passes_gate"]]
-    worst = max(failing, key=lambda s: s["naive_effect"] - s["gated_effect"])
-    y_worst = n - sc.index(worst)
 
     def build(p: dict[str, str]):
-        fig, ax = plt.subplots(figsize=(8.0, 5.0))
-        halo = {"boxstyle": "square,pad=0.12", "fc": p["surface"], "ec": "none"}
+        fig, ax = plt.subplots(figsize=(9.0, 6.4))
         for i, s in enumerate(sc):
-            y = n - i
-            g, t = 100 * s["gated_effect"], 100 * s["naive_effect"]
-            dot = {"ms": 7.5, "mec": p["surface"], "mew": 1.4}
-            if s["naive_passes_gate"]:
-                ax.plot(g, y, "o", color=p["ink_secondary"], zorder=5, **dot)
+            passes = s["naive_passes_gate"]
+            pairs = (
+                (0.2, s["gated_effect"], p["context_strong"], p["ink"], "gated solver, pyblp"),
+                (
+                    -0.2,
+                    s["naive_effect"],
+                    p["context"] if passes else p["accent"],
+                    p["ink"] if passes else p["accent"],
+                    "textbook iteration, passes the gate"
+                    if passes
+                    else "textbook iteration, fails the gate",
+                ),
+            )
+            for dy, value, colour, ink, name in pairs:
+                y = n - i + dy
+                ax.barh(y, 100 * value, 0.34, color=colour, zorder=3)
+                if i == 0:  # long bars: the series name fits inside
+                    ax.annotate(
+                        name[0].upper() + name[1:],
+                        (0, y),
+                        xytext=(8, 0),
+                        textcoords="offset points",
+                        va="center",
+                        fontsize=9,
+                        color=p["surface"],
+                        zorder=5,
+                    )
                 ax.annotate(
-                    f"{g:.1f}%",
-                    (g, y),
-                    xytext=(10, 0),
+                    f"{100 * value:.1f}%" + (f"  {name}" if passes else ""),
+                    (100 * value, y),
+                    xytext=(6, 0),
                     textcoords="offset points",
                     va="center",
                     fontsize=9,
-                    color=p["ink"],
-                    bbox=halo,
-                )
-                ax.annotate(
-                    "iteration agrees",
-                    (g, y),
-                    xytext=(50, 0),
-                    textcoords="offset points",
-                    va="center",
-                    fontsize=8.5,
-                    color=p["muted"],
-                    bbox=halo,
-                )
-                continue
-            ax.plot([g, t], [y, y], color=p["rule"], lw=2.4, solid_capstyle="round", zorder=2)
-            ax.plot(g, y, "o", color=p["ink_secondary"], zorder=5, **dot)
-            ax.plot(t, y, "o", color=p["accent"], zorder=5, **dot)
-            for value, colour, other in ((g, p["ink"], t), (t, p["accent"], g)):
-                if s is worst and value == t:
-                    continue
-                lower = value < other
-                crowded = lower and value < 20  # a label to the left would touch the axis
-                ax.annotate(
-                    f"{value:.1f}%",
-                    (value, y),
-                    xytext=(0, 10) if crowded else (-10 if lower else 10, 0),
-                    textcoords="offset points",
-                    ha="center" if crowded else ("right" if lower else "left"),
-                    va="bottom" if crowded else "center",
-                    fontsize=9,
-                    color=colour,
-                    fontweight="medium" if colour == p["accent"] else "regular",
-                    bbox=halo,
+                    color=ink,
+                    path_effects=[withStroke(linewidth=3, foreground=p["surface"])],
                 )
         ax.set_yticks(range(n, 0, -1))
         ax.set_yticklabels(
-            [LABELS.get(s["name"], s["name"]) for s in sc], fontsize=9, color=p["ink_secondary"]
+            [LABELS.get(s["name"], s["name"]) for s in sc], fontsize=9.5, color=p["ink_secondary"]
         )
         ax.set_ylim(0.45, n + 0.55)
-        ax.set_xlim(0, 165)
-        ax.set_xticks([0, 50, 100, 150])
-        ax.set_xticklabels(["0", "50", "100", "150%"])
+        ax.set_xlim(0, 175)
+        ax.set_xticks(range(0, 176, 25))
+        ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0f}%"))
         ax.grid(axis="y", visible=False)
         ax.grid(axis="x", visible=True)
-        ax.set_xlabel("Largest post-merger price increase")
-        callout(
-            ax,
-            p,
-            (100 * worst["naive_effect"], y_worst),
-            f"{100 * worst['naive_effect']:.1f}%",
-            f"Textbook iteration;\nthe equilibrium is {100 * worst['gated_effect']:.1f}%",
-            dx=26,
-            dy=-30,
-            ha="right",
-        )
-        ax.text(
-            0.02,
-            0.985,
-            "Grey dot: gated solver, equals pyblp",
-            transform=ax.transAxes,
-            va="top",
-            fontsize=8.5,
-            color=p["ink_secondary"],
-            bbox=halo,
-        )
-        ax.text(
-            0.02,
-            0.885,
-            "Red dot: textbook iteration, fails the gate",
-            transform=ax.transAxes,
-            va="top",
-            fontsize=8.5,
-            color=p["accent"],
-            bbox=halo,
-        )
+        ax.set_xlabel("Largest post-merger price increase of any product, %")
         exhibit(
             fig,
             p,
@@ -310,16 +269,19 @@ def plot(res: dict[str, Any]) -> list[Path]:
                 f"In {len(failing)} of {n} pyblp scenarios the textbook iteration ends away from "
                 "the equilibrium, above or below it"
             ),
-            subtitle="Largest post-merger price increase of any product, by method, %",
+            subtitle=(
+                "Grey: equilibrium, identical in the gated solver and pyblp. Red: result of the "
+                "textbook iteration"
+            ),
             source=(
                 f"Source: pyblp {pyblp_version} reference equilibria; textbook iteration: "
                 f"{res['random']['naive_iterations']:,} undamped iterations from marginal cost "
                 "plus one."
             ),
-            wrap=60,
-            right_in=0.6,
+            wrap=72,
+            right_in=0.45,
         )
-        fig.subplots_adjust(left=2.0 / 8.0)
+        fig.subplots_adjust(left=2.0 / 9.0)
         return fig
 
     return save_figure(build, ROOT / "docs" / "figures" / "solver_gate")

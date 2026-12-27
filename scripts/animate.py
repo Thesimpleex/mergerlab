@@ -323,7 +323,8 @@ def save_animation(
     cleared axes. The last frame is held for ``hold_last`` frames. ``style`` is the
     package's ``viz.style`` context manager.
     """
-    import matplotlib.pyplot as plt
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
     from PIL import Image
 
     stem = Path(stem)
@@ -331,19 +332,23 @@ def save_animation(
     paths = []
     for theme in themes:
         with style(theme) as p:
-            fig, ax = plt.subplots(figsize=figsize, dpi=dpi)
+            # off-screen: interactive backends double the pixels on high-resolution displays
+            fig = Figure(figsize=figsize, dpi=dpi)
+            canvas = FigureCanvasAgg(fig)
+            ax = fig.subplots()
             frames = []
             for i in range(n_frames):
                 ax.clear()
                 draw_frame(ax, p, i)
-                fig.canvas.draw()
-                buf = fig.canvas.buffer_rgba()
+                canvas.draw()
+                buf = bytes(canvas.buffer_rgba())
                 frames.append(
-                    Image.frombuffer("RGBA", fig.canvas.get_width_height(), buf).convert("RGB")
+                    Image.frombytes("RGBA", canvas.get_width_height(), buf).convert("RGB")
                 )
-            plt.close(fig)
         frames += [frames[-1]] * hold_last
-        palette_frames = [f.quantize(colors=128, method=Image.Quantize.MEDIANCUT) for f in frames]
+        # one palette and no dithering: unchanged areas stay identical and compress away
+        palette = frames[-1].quantize(colors=128, method=Image.Quantize.MAXCOVERAGE)
+        palette_frames = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames]
         path = stem.with_name(f"{stem.name}-{theme}.gif")
         palette_frames[0].save(
             path,
@@ -352,7 +357,9 @@ def save_animation(
             duration=int(1000 / fps),
             loop=0,
             optimize=True,
-            disposal=2,
+            disposal=1,
         )
+        with Image.open(path) as saved:
+            assert saved.n_frames >= n_frames, f"{path}: frames were lost on saving"
         paths.append(path)
     return paths

@@ -26,7 +26,7 @@ from mergerlab import (
     harm_comparison,
     koh_decomposition,
 )
-from mergerlab.viz import callout, exhibit, save_figure
+from mergerlab.viz import exhibit, save_figure
 
 ROOT = Path(__file__).resolve().parents[1]
 SHARES = (0.174, 0.154, 0.65)  # Heinz, Beech-Nut, Gerber
@@ -91,88 +91,59 @@ EXHIBIT = 7
 
 
 def plot(res: dict[str, Any]) -> list[Path]:
-    """Exhibit 7: first-order harm against exact harm with rivals fixed and the full simulation."""
+    """First-order harm against exact harm with rivals fixed and the full simulation."""
     rows = res["rows"]
     n = len(rows)
     share_lo = min(r["rival_response_share_of_simulated"] for r in rows)
     share_hi = max(r["rival_response_share_of_simulated"] for r in rows)
-    xmax = 82.0
-    bar = 0.30
+    height = 0.36
 
     def build(p: dict[str, str]):
-        fig, ax = plt.subplots(figsize=(8.0, 5.0))
+        fig, ax = plt.subplots(figsize=(9.0, 6.4))
 
-        def label(x: float, y: float, text: str, colour: str, *, left: bool, **kw: Any) -> None:
+        def label(x: float, y: float, text: str, colour: str, side: int, **kw: Any) -> None:
+            """Text to the right (side 1) or left (side -1) of ``x``."""
             ax.annotate(
                 text,
                 (x, y),
-                xytext=(6 if left else -6, 0),
+                xytext=(6 * side, 0),
                 textcoords="offset points",
-                ha="left" if left else "right",
+                ha="left" if side > 0 else "right",
                 va="center",
-                fontsize=kw.pop("fontsize", 8.5),
+                fontsize=9,
                 color=colour,
                 zorder=6,
                 **kw,
             )
 
         for i, r in enumerate(rows):
-            y = n - i
             first, exact = r["harm_first_order_musd"], r["harm_exact_rivals_fixed_musd"]
             total, response = r["harm_simulated_musd"], r["rival_response_musd"]
-            y1, y2 = y + 0.19, y - 0.19
-            ax.barh(y1, first, bar, color=p["ink_secondary"], zorder=3)
-            ax.barh(y2, exact, bar, color=p["context"], zorder=3)
-            ax.barh(y2, response, bar, left=exact, color=p["accent"], zorder=3)
-            label(first, y1, f"{first:.1f}", p["surface"], left=False)
-            label(exact, y2, f"{exact:.1f}", p["ink"], left=False)
-            label(total, y2, f"{response:.1f}", p["surface"], left=False)
+            y1, y2 = n - i + 0.2, n - i - 0.2
+            ax.barh(y1, first, height, color=p["ink_secondary"], zorder=3)
+            ax.barh(y2, exact, height, color=p["context"], zorder=3)
+            ax.barh(y2, response, height, left=exact, color=p["accent"], zorder=3)
+            label(first, y1, f"{first:.1f}", p["ink"], 1)
+            label(exact, y2, f"{exact:.1f}", p["ink"], -1)
+            share = 100 * r["rival_response_share_of_simulated"]
+            on_red = "#FFFFFF" if p["surface"] == "#FFFFFF" else p["surface"]
+            label(total, y2, f"{response:.1f} ({share:.0f}%)", on_red, -1)
+            label(total, y2, f"{total:.1f}", p["ink"], 1, fontweight="medium")
             if i == 0:
-                label(0, y1, "First-order formula (Koh 2025)", p["surface"], left=True)
-                label(0, y2, "Exact harm, rivals' prices fixed", p["ink"], left=True)
-                label(
-                    exact,
-                    y1,
-                    "Gerber's price response",
-                    p["accent"],
-                    left=True,
-                    fontweight="medium",
-                )
-            label(xmax, y2, f"{total:.1f}", p["ink"], left=False, fontsize=9.5, fontweight="medium")
-        ax.annotate(
-            "Full simulation",
-            (xmax, n + 0.42),
-            xytext=(-6, 0),
-            textcoords="offset points",
-            ha="right",
-            va="center",
-            fontsize=8.5,
-            color=p["muted"],
-        )
-        last = rows[-1]
-        callout(
-            ax,
-            p,
-            (last["harm_simulated_musd"], 1 - 0.19),
-            f"{100 * last['rival_response_share_of_simulated']:.0f}%",
-            f"of the full harm at sigma = {last['sigma']:g}\nis Gerber's price response;\n"
-            f"{100 * share_lo:.0f}% at sigma = {rows[0]['sigma']:g}",
-            dx=40,
-            dy=36,
-        )
+                label(0, y1, "First-order formula", p["surface"], 1)
+                label(0, y2, "Exact, rivals' prices fixed", p["ink"], 1)
         ax.set_yticks(range(n, 0, -1))
         ax.set_yticklabels(
             [
                 f"sigma = {r['sigma']:g}\nHeinz margin {100 * r['implied_heinz_margin']:.0f}%"
                 for r in rows
             ],
-            fontsize=9,
+            fontsize=9.5,
             color=p["ink_secondary"],
         )
-        ax.set_ylim(0.45, n + 0.62)
-        ax.set_xlim(0, xmax)
-        ax.set_xticks(range(0, 61, 10))
-        ax.spines["bottom"].set_bounds(0, 65)
+        ax.set_ylim(0.45, n + 0.55)
+        ax.set_xlim(0, 70)
+        ax.set_xticks(range(0, 71, 10))
         ax.grid(axis="y", visible=False)
         ax.grid(axis="x", visible=True)
         ax.set_xlabel("Annual consumer harm, million USD")
@@ -184,15 +155,18 @@ def plot(res: dict[str, Any]) -> list[Path]:
                 "The first-order formula omits Gerber's price response, which is "
                 f"{100 * share_lo:.0f}% to {100 * share_hi:.0f}% of the full simulated harm"
             ),
-            subtitle="Heinz / Beech-Nut under CES demand, by elasticity of substitution (sigma)",
+            subtitle=(
+                "Heinz / Beech-Nut under CES demand, by elasticity of substitution (sigma). Red: "
+                "Gerber's response and its share of the total"
+            ),
             source=(
                 "Source: mergerlab; inputs of Koh (2025, Table 1): revenue shares "
                 "17.4 / 15.4 / 65%, sales of $865m."
             ),
-            wrap=60,
-            right_in=0.6,
+            wrap=72,
+            right_in=0.45,
         )
-        fig.subplots_adjust(left=1.5 / 8.0)
+        fig.subplots_adjust(left=1.6 / 9.0)
         return fig
 
     return save_figure(build, ROOT / "docs" / "figures" / "koh_first_order")

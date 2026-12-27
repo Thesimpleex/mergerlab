@@ -31,6 +31,7 @@ import exp_divestiture  # noqa: E402
 import exp_koh  # noqa: E402
 import exp_mrrs  # noqa: E402
 import exp_oracles  # noqa: E402
+import exp_sensitivity  # noqa: E402
 import exp_solver_gate  # noqa: E402
 
 
@@ -82,6 +83,10 @@ def main() -> None:
     forms = step("demand_forms", exp_demand_forms.run)
     exp_demand_forms.plot(forms)
     results["demand_forms"] = forms
+
+    sensitivity = step("sensitivity", exp_sensitivity.run)
+    exp_sensitivity.plot(sensitivity)
+    results["sensitivity"] = sensitivity
 
     gate = step("solver_gate", exp_solver_gate.run)
     exp_solver_gate.plot(gate)

@@ -16,7 +16,7 @@ from matplotlib.axes import Axes
 
 from mergerlab import analyze, load_case
 from mergerlab.summary import summarize
-from mergerlab.viz import callout, exhibit, save_figure
+from mergerlab.viz import exhibit, save_figure
 
 ROOT = Path(__file__).resolve().parents[1]
 CASE = ROOT / "examples" / "heinz_beech_nut.toml"
@@ -97,13 +97,13 @@ def run() -> dict[str, Any]:
         "synergy_range_musd": list(s.synergy_range) if s.synergy_range else None,
         "harm_range_musd": list(s.harm_range) if s.harm_range else None,
         "ensemble_p05_p50_p95": list(ens) if ens else None,
+        "ensemble_cmcr_p05_p50_p95": list(s.ensemble_cmcr_band) if s.ensemble_cmcr_band else None,
         "failure_share_overall": mc.failure_share(),
         "hm_candidate": [case.market.labels[i] for i in (case.hm_products or ())],
     }
 
 
-EXHIBIT_PRICE = 1
-EXHIBIT_SYNERGY = 2
+EXHIBIT = 1
 HIGHLIGHT = "nested_logit"
 FIGURES = ROOT / "docs" / "figures"
 
@@ -122,171 +122,122 @@ def draw_forms(
     point: str,
     band: str,
     xmax: float,
-    callout_row: bool = True,
-    band_width: float = 9.0,
+    step: float = 5,
+    ensemble: list[float] | None = None,
+    band_width: float = 10.0,
     dot_size: float = 7.5,
     label_size: float = 9.5,
 ) -> None:
-    """Dot and 5th to 95th percentile bar per demand form, the highlighted form in red.
+    """Point estimate, 5th to 95th percentile band and median per demand form.
 
-    With ``callout_row`` the highlighted form is left without dot and value label, because
-    ``viz.callout`` draws them.
+    The highlighted form is red. ``ensemble`` (5th, 50th and 95th percentile over all forms) adds
+    a last row below a hairline; it has no point estimate, so its label is the median.
     """
-    n = len(rows)
-    for i, f in enumerate(rows):
-        y = n - i
-        hot = f["kind"] == HIGHLIGHT
-        lo, hi = 100 * f[f"{band}_p05"], 100 * f[f"{band}_p95"]
-        value = 100 * f[point]
-        ax.plot(
-            [lo, hi],
-            [y, y],
-            color=p["accent_soft"] if hot else p["rule"],
-            lw=band_width,
-            solid_capstyle="round",
-            zorder=2,
-        )
-        if hot and callout_row:
-            continue
-        ax.plot(
-            value,
-            y,
-            "o",
-            ms=dot_size,
-            color=p["accent"] if hot else p["ink_secondary"],
-            mec=p["surface"],
-            mew=1.4,
-            zorder=5,
-        )
+    labels = [f["label"] for f in rows]
+    positions = [float(len(rows) - i) for i in range(len(rows))]
+
+    def bar(y: float, lo: float, mid: float, hi: float, soft: str, strong: str) -> None:
+        ax.plot([lo, hi], [y, y], color=soft, lw=band_width, solid_capstyle="butt", zorder=2)
+        ax.plot([mid], [y], "|", color=strong, ms=band_width, mew=1.4, zorder=3)
+
+    def label(x: float, y: float, colour: str, weight: str = "regular") -> None:
         ax.annotate(
-            f"{value:.1f}%",
-            (value, y),
-            xytext=(0, 10),
+            f"{x:.1f}%",
+            (x, y),
+            xytext=(0, 9),
             textcoords="offset points",
             ha="center",
             va="bottom",
             fontsize=9,
-            color=p["accent"] if hot else p["ink"],
-            fontweight="medium" if hot else "regular",
+            color=colour,
+            fontweight=weight,
         )
-    ax.set_yticks(range(n, 0, -1))
-    ax.set_yticklabels([f["label"] for f in rows], fontsize=label_size, color=p["ink_secondary"])
-    for tick, f in zip(ax.get_yticklabels(), rows, strict=True):
+
+    for f, y in zip(rows, positions, strict=True):
+        hot = f["kind"] == HIGHLIGHT
+        strong = p["accent"] if hot else p["ink_secondary"]
+        lo, mid, hi = (100 * f[f"{band}_{q}"] for q in ("p05", "p50", "p95"))
+        bar(y, lo, mid, hi, p["accent_soft"] if hot else p["rule"], strong)
+        value = 100 * f[point]
+        ax.plot(value, y, "o", ms=dot_size, color=strong, mec=p["surface"], mew=1.4, zorder=5)
+        label(value, y, p["accent"] if hot else p["ink"], "medium" if hot else "regular")
+    if ensemble is not None:
+        labels.append("All forms")
+        positions.append(-0.25)
+        lo, mid, hi = (100 * v for v in ensemble)
+        bar(-0.25, lo, mid, hi, p["rule"], p["ink_secondary"])
+        label(mid, -0.25, p["ink"])
+        ax.axhline(0.5, color=p["rule"], lw=0.8, zorder=1)
+    ax.set_yticks(positions)
+    ax.set_yticklabels(labels, fontsize=label_size, color=p["ink_secondary"])
+    for tick, f in zip(ax.get_yticklabels(), rows, strict=False):
         if f["kind"] == HIGHLIGHT:
             tick.set_color(p["accent"])
             tick.set_fontweight("medium")
-    ax.set_ylim(0.45, n + 0.55)
+    ax.set_ylim(min(positions) - 0.5, len(rows) + 0.7)
     ax.set_xlim(0, xmax)
+    ax.set_xticks(np.arange(0, xmax + 0.1, step))
     ax.grid(axis="y", visible=False)
     ax.grid(axis="x", visible=True)
     ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0f}%"))
 
 
-def _key(ax: Axes, p: dict[str, str]) -> None:
-    ax.text(
-        1.0,
-        0.04,
-        "Dot: point estimate\nBar: 5th to 95th percentile of the Monte Carlo draws",
-        transform=ax.transAxes,
-        ha="right",
-        va="bottom",
-        fontsize=8.5,
-        color=p["muted"],
-        linespacing=1.5,
-    )
-
-
-def _source(res: dict[str, Any], extra: str = "") -> str:
-    return (
-        "Source: mergerlab simulation, Heinz / Beech-Nut case file (illustrative inputs); "
-        f"{extra}{res['draws']:,} Monte Carlo draws per form, seed {res['seed']}."
-    )
-
-
 def plot(res: dict[str, Any]) -> list[Path]:
-    """Exhibits 1 (price effects) and 2 (synergies needed to keep prices flat)."""
+    """Exhibit 1: price effect and offsetting cost saving, by demand form."""
     rows = _ranked(res)
-    hot = next(f for f in rows if f["kind"] == HIGHLIGHT)
-    others = [f for f in rows if f["kind"] != HIGHLIGHT]
-    y_hot = len(rows)  # the highlighted form is ranked first
     lo, hi = res["point_range"]
-    o_lo = 100 * min(f["price_change_average"] for f in others)
-    o_hi = 100 * max(f["price_change_average"] for f in others)
     c_lo, c_hi = res["cmcr_range"]
-    cheapest = min(rows, key=lambda f: f["cmcr_average"])
 
-    def frame(fig: Any) -> None:
-        fig.subplots_adjust(left=1.2 / 8.0)
-
-    def build_price(p: dict[str, str]):
-        fig, ax = plt.subplots(figsize=(8.0, 5.0))
-        draw_forms(ax, p, rows, point="price_change_average", band="band", xmax=25)
-        ax.set_xlabel("Price increase of the merging firms, % (revenue-weighted average)")
-        callout(
-            ax,
+    def build(p: dict[str, str]):
+        fig, (left, right) = plt.subplots(1, 2, sharey=True, figsize=(9.0, 6.3))
+        draw_forms(
+            left,
             p,
-            (100 * hot["price_change_average"], y_hot),
-            f"{100 * hot['price_change_average']:.1f}%",
-            f"Nested logit; the other four forms\npredict {o_lo:.1f}% to {o_hi:.1f}%",
-            dx=30,
-            dy=-34,
+            rows,
+            point="price_change_average",
+            band="band",
+            xmax=25,
+            ensemble=res["ensemble_p05_p50_p95"],
         )
-        _key(ax, p)
+        draw_forms(
+            right,
+            p,
+            rows,
+            point="cmcr_average",
+            band="cmcr",
+            xmax=35,
+            ensemble=res["ensemble_cmcr_p05_p50_p95"],
+        )
+        left.set_xlabel("Average price increase of Heinz and Beech-Nut, %")
+        right.set_xlabel("Marginal-cost saving, % of marginal cost")
+        for ax, title in (
+            (left, "Predicted price increase"),
+            (right, "Cost saving that keeps prices flat"),
+        ):
+            ax.set_title(title, loc="left", color=p["ink"], fontsize=10, pad=8)
         exhibit(
             fig,
             p,
-            kicker=f"Exhibit {EXHIBIT_PRICE} · Price effects",
+            kicker=f"Exhibit {EXHIBIT} · Demand forms",
             title=(
-                f"One deal, five demand forms: predicted price increases range from "
-                f"{100 * lo:.1f}% to {100 * hi:.1f}%"
-            ),
-            subtitle="Average price increase of Heinz and Beech-Nut by demand form, %",
-            source=_source(res),
-            wrap=62,
-            right_in=0.6,
-        )
-        frame(fig)
-        return fig
-
-    def build_synergy(p: dict[str, str]):
-        fig, ax = plt.subplots(figsize=(8.0, 5.0))
-        draw_forms(ax, p, rows, point="cmcr_average", band="cmcr", xmax=35)
-        ax.set_xlabel("Compensating marginal cost reduction, % of marginal cost")
-        callout(
-            ax,
-            p,
-            (100 * hot["cmcr_average"], y_hot),
-            f"{100 * hot['cmcr_average']:.1f}%",
-            f"of marginal cost, or ${hot['synergies_musd']:.1f}m a year, under nested logit;\n"
-            f"{cheapest['label']} needs {100 * cheapest['cmcr_average']:.1f}% "
-            f"(${cheapest['synergies_musd']:.1f}m)",
-            dx=30,
-            dy=-34,
-        )
-        _key(ax, p)
-        exhibit(
-            fig,
-            p,
-            kicker=f"Exhibit {EXHIBIT_SYNERGY} · Synergies",
-            title=(
-                f"Keeping prices flat takes marginal-cost savings of {100 * c_lo:.1f}% to "
-                f"{100 * c_hi:.1f}%, depending on the demand form"
+                f"One deal, five demand curves: prices rise by {100 * lo:.1f}% to {100 * hi:.1f}%, "
+                f"and it takes cost savings of {100 * c_lo:.1f}% to {100 * c_hi:.1f}% to prevent it"
             ),
             subtitle=(
-                "Compensating marginal cost reduction (CMCR) of Heinz and Beech-Nut, "
-                "% of marginal cost"
+                "Dot and number: point estimate. Bar: 5th to 95th percentile of the Monte Carlo "
+                "draws, line at the median (number for all forms)"
             ),
-            source=_source(res, "CMCR after Werden (1996); "),
-            wrap=62,
-            right_in=0.6,
+            source=(
+                "Source: mergerlab, Heinz / Beech-Nut case file (public shares, assumed margin); "
+                f"{res['draws']:,} draws per form, seed {res['seed']}."
+            ),
+            wrap=72,
+            right_in=0.45,
         )
-        frame(fig)
+        fig.subplots_adjust(left=1.25 / 9.0, wspace=0.17, top=fig.subplotpars.top - 0.26 / 6.3)
         return fig
 
-    return [
-        *save_figure(build_price, FIGURES / "demand_forms"),
-        *save_figure(build_synergy, FIGURES / "synergies"),
-    ]
+    return save_figure(build, FIGURES / "demand_forms")
 
 
 def banner_chart(res: dict[str, Any], stem: str | Path) -> list[Path]:
@@ -302,7 +253,6 @@ def banner_chart(res: dict[str, Any], stem: str | Path) -> list[Path]:
             point="price_change_average",
             band="band",
             xmax=25,
-            callout_row=False,
             band_width=7.5,
             dot_size=6.5,
             label_size=9,

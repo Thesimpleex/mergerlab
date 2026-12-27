@@ -24,7 +24,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from mergerlab.mrrs import simulate_markets
-from mergerlab.viz import callout, exhibit, save_figure
+from mergerlab.viz import exhibit, save_figure
 
 ROOT = Path(__file__).resolve().parents[1]
 N_MARKETS = 4500
@@ -94,24 +94,24 @@ EXHIBIT = 6
 
 
 def plot(res: dict[str, Any]) -> list[Path]:
-    """Exhibit 6: median absolute prediction errors of this reproduction against the paper."""
+    """Median absolute prediction errors of this reproduction against the paper."""
     m = res["mape"]
     pub = res["mape_published"]
-    # (label, error if logit is the truth, error if linear is the truth, ours, in red)
+    # (label, error if logit is the truth, error if linear is the truth, computed here, in red)
     rows = [
         ("Pricing pressure,\nthis repository", m["upp_vs_logit"], m["upp_vs_linear"], True, True),
         ("Pricing pressure,\npaper", pub["upp_vs_logit"], pub["upp_vs_linear"], False, False),
         (
-            "First-order approximation,\nmisspecified pass-through",
-            m["foa_linear_passthrough_vs_logit_truth"],
-            m["foa_logit_passthrough_vs_linear_truth"],
+            "Wrong demand form,\nthis repository",
+            m["linear_simulation_vs_logit"],
+            m["logit_simulation_vs_linear"],
             True,
             False,
         ),
         (
-            "Simulation under the wrong\ndemand form, paper",
-            pub["logit_simulation_vs_linear"],
+            "Wrong demand form,\npaper",
             pub["linear_simulation_vs_logit"],
+            pub["logit_simulation_vs_linear"],
             False,
             False,
         ),
@@ -124,91 +124,60 @@ def plot(res: dict[str, Any]) -> list[Path]:
         ),
     ]
     n = len(rows)
-    xmax = 2.8
 
     def build(p: dict[str, str]):
-        fig, axes = plt.subplots(1, 2, sharey=True, figsize=(8.0, 5.0))
-        halo = {"boxstyle": "square,pad=0.12", "fc": p["surface"], "ec": "none"}
+        fig, axes = plt.subplots(1, 2, sharey=True, figsize=(9.0, 5.6))
         titles = ("If logit demand is the truth", "If linear demand is the truth")
         for k, (ax, title) in enumerate(zip(axes, titles, strict=True)):
             for i, (_, logit_err, linear_err, ours, hot) in enumerate(rows):
                 y = n - i
                 value = 100 * (logit_err, linear_err)[k]
-                ax.plot(
-                    [0, value],
-                    [y, y],
-                    color=p["accent_soft"] if hot else p["rule"],
-                    lw=7,
-                    solid_capstyle="butt",
-                    zorder=2,
-                )
-                if hot and k == 0:
-                    continue
-                if ours:
-                    dot = {"color": p["accent"] if hot else p["ink_secondary"], "mec": p["surface"]}
-                    dot["mew"] = 1.4
-                else:  # published values: open dots
-                    dot = {"color": p["surface"], "mec": p["ink_secondary"], "mew": 1.5}
-                ax.plot(value, y, "o", ms=7, zorder=5, clip_on=False, **dot)
+                colour = p["accent"] if hot else p["context_strong"] if ours else p["context"]
+                ax.barh(y, value, 0.52, color=colour, zorder=3)
                 ax.annotate(
-                    f"{value:.2f}" if ours else f"{value:.1f}",
+                    f"{value:.2f}" if ours else f"{value:.1f}",  # the paper prints one decimal
                     (value, y),
-                    xytext=(9, 0),
+                    xytext=(6, 0),
                     textcoords="offset points",
                     va="center",
-                    fontsize=9,
+                    fontsize=9.5,
                     color=p["accent"] if hot else p["ink"],
                     fontweight="medium" if hot else "regular",
                 )
-            ax.set_title(title, loc="left", color=p["muted"], fontsize=9, pad=10)
-            ax.set_xlim(0, xmax)
-            ax.set_xticks([0, 1, 2])
+            ax.set_title(title, loc="left", color=p["ink"], fontsize=10, pad=8)
+            ax.set_xlim(0, 2.5)
+            ax.set_xticks([0, 0.5, 1, 1.5, 2, 2.5])
+            ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:g}"))
             ax.grid(axis="y", visible=False)
             ax.grid(axis="x", visible=True)
-            ax.set_xlabel("Percentage points")
-        axes[0].annotate(
-            "needs the true demand form",
-            (0.05, 1),
-            xytext=(46, 0),
-            textcoords="offset points",
-            va="center",
-            fontsize=8.5,
-            color=p["muted"],
-            bbox=halo,
-        )
-        hot_value = 100 * rows[0][1]
-        callout(
-            axes[0],
-            p,
-            (hot_value, n),
-            f"{hot_value:.2f}",
-            f"points, against {100 * rows[1][1]:.1f}\nreported in the paper",
-            dx=26,
-            dy=-12,
-        )
+            ax.set_xlabel("Median absolute error, percentage points")
         axes[0].set_yticks(range(n, 0, -1))
-        axes[0].set_yticklabels([r[0] for r in rows], fontsize=9, color=p["ink_secondary"])
-        axes[0].set_ylim(0.45, n + 0.6)
+        axes[0].set_yticklabels([r[0] for r in rows], fontsize=9.5, color=p["ink_secondary"])
+        axes[0].get_yticklabels()[0].set_color(p["accent"])
+        axes[0].set_ylim(0.45, n + 0.55)
         exhibit(
             fig,
             p,
             kicker=f"Exhibit {EXHIBIT} · Reproduction of Miller et al. (2017)",
             title=(
-                f"Pricing pressure's median error is {100 * m['upp_vs_logit']:.2f} points under "
-                f"logit and {100 * m['upp_vs_linear']:.2f} under linear demand, close to the "
-                f"paper's {100 * pub['upp_vs_logit']:.1f} and {100 * pub['upp_vs_linear']:.1f}"
+                f"Pricing pressure misses by {100 * m['upp_vs_logit']:.2f} points under logit and "
+                f"{100 * m['upp_vs_linear']:.2f} under linear demand; the paper reports "
+                f"{100 * pub['upp_vs_logit']:.1f} and {100 * pub['upp_vs_linear']:.1f}"
             ),
             subtitle=(
-                "Median absolute error of the predicted price effect against the full simulation"
+                "Error of the predicted price effect against the full simulation, by prediction "
+                "method and true demand form"
             ),
             source=(
                 f"Source: mergerlab, {res['markets']:,} simulated six-firm markets "
                 f"(seed {res['seed']}), design of Miller et al. (2017)."
             ),
-            wrap=62,
-            right_in=0.5,
+            wrap=72,
+            right_in=0.45,
         )
-        fig.subplots_adjust(left=2.3 / 8.0, wspace=0.12)
+        fig.subplots_adjust(
+            left=2.05 / 9.0, wspace=0.14, top=fig.subplotpars.top - 0.26 / fig.get_figheight()
+        )
         return fig
 
     return save_figure(build, ROOT / "docs" / "figures" / "miller_reproduction")
