@@ -14,7 +14,7 @@ from mergerlab.cli import build_parser, main
 ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text(encoding="utf-8")
 DETAILS = (ROOT / "docs" / "results.md").read_text(encoding="utf-8")
-RESULTS = json.loads((ROOT / "docs" / "results.json").read_text())
+RESULTS = json.loads((ROOT / "docs" / "results.json").read_text(encoding="utf-8"))
 
 
 def _blocks(lang: str, text: str = README) -> list[str]:
@@ -24,11 +24,12 @@ def _blocks(lang: str, text: str = README) -> list[str]:
 def test_first_command_prints_the_documented_lines(tmp_path, monkeypatch, capsys):
     command = _blocks("bash")[0].splitlines()[1]
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("COLUMNS", "100")
     assert main(shlex.split(command)[1:]) == 0
     printed = " ".join(capsys.readouterr().out.split())
     for line in _blocks("text")[0].splitlines():
-        assert " ".join(line.split()) in printed, line
+        for part in re.split(r" {4,}", line) if line.startswith("Price effects") else [line]:
+            assert " ".join(part.split()) in printed, line
 
 
 def test_listed_commands_exist():
@@ -40,7 +41,8 @@ def test_listed_commands_exist():
 
 
 @pytest.mark.parametrize(
-    "name", ["README.md", "docs/results.md", "docs/case-file.md", "docs/json.md"]
+    "name",
+    ["README.md", "docs/results.md", "docs/case-file.md", "docs/json.md", "docs/methodology.md"],
 )
 def test_links_and_pictures_point_to_existing_files_and_headings(name):
     page = ROOT / name
@@ -81,6 +83,30 @@ def _pct(x: float, digits: int = 1) -> str:
     return f"{100 * x:.{digits}f}%"
 
 
+def _other_forms() -> str:
+    """Range of the average price change without nested logit."""
+    forms = RESULTS["demand_forms"]["forms"]
+    rest = [f["price_change_average"] for k, f in forms.items() if k != "nested_logit"]
+    return f"{_pct(min(rest))} to {_pct(max(rest))}"
+
+
+def _elasticities(digits: int = 2) -> dict[str, str]:
+    forms = RESULTS["demand_forms"]["forms"]
+    return {k: f"{f['implied_market_elasticity']:.{digits}f}" for k, f in forms.items()}
+
+
+def test_implied_market_elasticities_are_quoted_everywhere():
+    e = _elasticities()
+    assert e["logit"] == e["linear"] and e["ces"] == e["pcaids"]
+    methodology = (ROOT / "docs" / "methodology.md").read_text(encoding="utf-8")
+    quoted = (
+        f"{e['logit']} for logit and linear demand, {e['nested_logit']} for nested logit and "
+        f"{e['ces']} for CES and PCAIDS"
+    )
+    assert quoted.replace(" and -1", ", -1") in README
+    assert quoted in DETAILS and quoted in " ".join(methodology.split())
+
+
 def _headline_strings() -> list[str]:
     forms = RESULTS["demand_forms"]["forms"]
     trap = RESULTS["convention_trap"]
@@ -97,13 +123,14 @@ def _headline_strings() -> list[str]:
         f"PCAIDS {_pct(forms['pcaids']['price_change_average'])}",
         f"linear {_pct(forms['linear']['price_change_average'])}",
         f"nested logit {_pct(forms['nested_logit']['price_change_average'])}",
-        f"median of {_pct(dem['ensemble_p05_p50_p95'][1])}",
+        f"median is {_pct(dem['ensemble_p05_p50_p95'][1])}",
         f"{_pct(dem['ensemble_p05_p50_p95'][0])} to {_pct(dem['ensemble_p05_p50_p95'][2])}",
         f"{_pct(dem['cmcr_range'][0])} (CES) to {_pct(dem['cmcr_range'][1])} (nested logit)",
         f"{dem['synergy_range_musd'][0]:.1f} to {dem['synergy_range_musd'][1]:.1f} million USD",
         f"from {dem['harm_range_musd'][0]:.1f} (PCAIDS) to {dem['harm_range_musd'][1]:.1f}",
         f"{_pct(forms['nested_logit']['monte_carlo_failure_share'])} of its Monte Carlo",
         f"{_pct(dem['failure_share_overall'])} of the 5,000",
+        f"Without nested logit the range is {_other_forms()}",
         f"Gerber margin of {_pct(forms['nested_logit']['implied_margins']['Gerber'], 0)}",
         f"{_pct(trap['cmcr_wrong_a'])} for A instead of the correct {_pct(trap['cmcr_correct_a'])}",
         f"(B: {_pct(trap['cmcr_wrong_b'])} instead of {_pct(trap['cmcr_correct_b'])})",
@@ -238,6 +265,9 @@ def _readme_strings() -> list[str]:
         f"{dem['synergy_range_musd'][0]:.1f} to {dem['synergy_range_musd'][1]:.1f} million USD",
         f"{_pct(forms['nested_logit']['monte_carlo_failure_share'])} of its Monte Carlo",
         f"Above {sigma['high']['limit_value']:.2f} nested logit cannot be calibrated",
+        f"from {_pct(sigma['low']['average_price_change'])} to "
+        f"{_pct(sigma['high']['limit_average_price_change'])}",
+        f"the other four give {_other_forms()}",
         f"{_pct(trap['cmcr_correct_a'])} into {_pct(trap['cmcr_wrong_a'])}",
         f"in {fails} of {len(gate['scenarios'])} reference scenarios and in "
         f"{gate['random']['naive_fails_gate']} of {gate['random']['markets']} random",

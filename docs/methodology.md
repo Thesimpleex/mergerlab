@@ -12,8 +12,10 @@ every quantity in an object that records its convention and refuses to be used w
 is required.
 
 **Shares.** Quantity shares $s_j = q_j / \sum_k q_k$ or revenue shares $w_j = p_j q_j / \sum_k p_k q_k$;
-within the inside products (sum to one) or of a market that includes an outside good (sum to
-$1 - s_0$). Converting between bases needs prices, and with an outside good also its price:
+within the market (sum to one) or including an outside good (sum to $1 - s_0$). Sellers that are
+in the market but not listed are recorded separately (`others`): they count in every market share, their
+prices stay fixed, and the outside good is what customers buy when they leave the market. Converting
+between bases needs prices, and with an outside good or other sellers also theirs:
 
 $$
 w_j = \frac{p_j s_j}{\sum_k p_k s_k + p_0 s_0}.
@@ -54,9 +56,9 @@ the quantity diversion is 0.160 (0.213 via the revenue conversion), and the CMCR
 reproduced by the share conversion.
 
 Quantity diversions supplied by a user must sum to at most one over the rivals of each product
-(`Diversion.quantity` checks this). A demand system at unequal prices can imply quantity diversion
+(`Diversion.quantity` checks this). A demand form at unequal prices can imply quantity diversion
 rows summing to more than one, because spending moves to cheaper goods, so diversions derived from
-a demand system are built without that bound (`Diversion.from_demand`).
+a demand form are built without that bound (`Diversion.from_demand`).
 
 GUPPI, UPP and the CMCR are derived for the quantity diversion. Feeding the revenue diversion
 into them applies the price ratio twice and the factor $e/(1+e)$ on top. In the
@@ -77,7 +79,7 @@ with $\circ$ the elementwise product. Pre-merger, observed prices identify margi
 $c = p + (\Omega \circ J^{\top})^{-1} q$. Post-merger, $\Omega$ changes and the system is solved for $p$.
 
 **Solver gate.** A candidate is accepted only if the scaled residual $\max_j |F_j(p)| / q_j$ is
-below $10^{-10}$ and the prices lie where the demand system is valid. Otherwise
+below $10^{-10}$ and the prices lie where the demand form is valid. Otherwise
 `EquilibriumNotFound` is raised with the residual reached from every start. The solver tries,
 in order: the Morrow-Skerlos (2011) markup fixed point (logit-type demand), polished by damped
 Newton steps with an exact complex-step Jacobian, then a hybrid Powell solver, over several
@@ -89,14 +91,19 @@ market with unit-elastic demand earns the same revenue at every price and saves 
 $F_j/q_j \to 0$ as $p \to \infty$ although no equilibrium exists. A candidate more than ten times above
 the starting prices is therefore accepted only if a further Newton step leaves it in place.
 
-**Zeta decomposition.** For logit-type demand the Jacobian splits as $J = \Gamma - \operatorname{diag}(\lambda)$
+**Corner solutions.** Under linear demand the first-order conditions of all products can hold together
+only at negative sales of one of them, typically a small product bought by a large rival. The merged firm
+would then withdraw it. This is reported as a corner solution with the name of the product
+(`corner_solution`); prices after a withdrawal are not computed.
+
+**Zeta decomposition.** For logit-type demand the Jacobian splits as $J = \Gamma - \mathrm{diag}(\lambda)$
 with $\lambda_j > 0$, and the first-order condition rearranges to
 
 $$
 p = c + \zeta(p), \qquad \zeta(p) = \frac{q + (\Omega \circ \Gamma^{\top})(p - c)}{\lambda}.
 $$
 
-## 3. Demand systems
+## 3. Demand forms
 
 ### Logit
 
@@ -106,7 +113,7 @@ and $\partial s_j/\partial p_k = \alpha s_j s_k$. With $m_k = p_k - c_k$ the fir
 $$
 1 - \alpha m_j + \alpha \sum_k \Omega_{jk} s_k m_k = 0
 \quad\Longrightarrow\quad
-m = \frac{1}{\alpha}\left(I - \Omega\,\operatorname{diag}(s)\right)^{-1}\mathbf 1 .
+m = \frac{1}{\alpha}\left(I - \Omega\,\mathrm{diag}(s)\right)^{-1}\mathbf 1 .
 $$
 
 For single-product firms $m_j = 1/(\alpha(1 - s_j))$; for a firm with several products every
@@ -134,7 +141,7 @@ s_{j|g} = \frac{e^{v_j}}{D_g}, \qquad
 s_g = \frac{D_g^{1-\sigma}}{1 + \sum_h D_h^{1-\sigma}}, \qquad s_j = s_{j|g}\, s_g .
 $$
 
-The Jacobian is $J = \Gamma - \operatorname{diag}(\lambda)$ with
+The Jacobian is $J = \Gamma - \mathrm{diag}(\lambda)$ with
 
 $$
 \lambda_j = \frac{M\alpha\, s_j}{1 - \sigma}, \qquad
@@ -167,12 +174,70 @@ Marshallian line integral, exact only if $B$ is symmetric.
 ### PCAIDS
 
 Epstein and Rubinfeld (2002). Within-market revenue shares are linear in log prices,
-$w(p) = w^{0} + B \ln(p/p^{0})$ with $B = -k\,(\operatorname{diag}(w^0) - w^0 w^{0\top})$, which makes the
+$w(p) = w^{0} + B \ln(p/p^{0})$ with $B = -k\,(\mathrm{diag}(w^0) - w^0 w^{0\top})$, which makes the
 revenue diversion proportional to share, $w_j / (1 - w_i)$. Group expenditure responds to the
 Divisia index with elasticity $\varepsilon_m + 1$ and elasticities are
 $e_{ij} = B_{ij}/w_i + (\varepsilon_m + 1) w_j - \mathbb 1[i = j]$. One own elasticity $e$ of product $i$
 fixes $B_{ii} = w_i\,(e + 1 - w_i(\varepsilon_m + 1))$ and therefore $k$; margins follow from the first-order
-conditions and need not be supplied.
+conditions and need not be supplied. Other sellers keep their share of the market in $w^0$ and their
+prices stay at $p^0$.
+
+Total expenditure on the market is $Y = Y^0 P^{1+\varepsilon_m}$ with
+$\ln P = w^{0\top} x + \tfrac12 x^{\top} B x$ and $x = \ln(p/p^0)$. Because $\partial \ln P / \partial x = w(p)$,
+the area under the demand curves does not depend on the path of integration:
+
+$$
+\int q^{\top} dp = Y^0\,\frac{P^{1+\varepsilon_m} - 1}{1 + \varepsilon_m}, \qquad Y^0 \ln P \text{ at } \varepsilon_m = -1 .
+$$
+
+It equals the compensating variation if spending on the market does not depend on income. If spending is
+proportional to income, as in an almost ideal demand system for the market alone, it is an approximation.
+
+### Calibration to a market elasticity
+
+The outside share is rarely known. The alternative is the market elasticity $-E$: a price increase of 1% by
+all sellers lowers the units sold in the market by $E$ percent. Every demand form can be calibrated to it.
+Let $S_j$ be shares within the market, $\bar p$ the average price per unit, $m_j$ the known margin of a product
+and $S_f$ the share of its firm.
+
+*Logit, nested logit.* A common percentage increase changes the units sold with the elasticity
+$-\alpha s_0 \bar p$. For logit the margin condition $1/(m_j p_j) = \alpha\,(1 - (1 - s_0) S_f)$ then gives
+
+$$
+\alpha = \frac{1/(m_j p_j) - E S_f/\bar p}{1 - S_f}, \qquad s_0 = \frac{E}{\alpha \bar p}, \qquad
+E < \frac{\bar p}{m_j p_j}.
+$$
+
+With several margins or with nests $s_0$ is found by a bracketed root search over the same two conditions.
+
+*Linear.* Outside share, missing margins and slopes come from the logit calibration, so that
+$D_{jk} = (1 - s_0) S_k / (1 - (1 - s_0) S_j)$. The Jacobian at the pre-merger prices is that of logit.
+
+*CES.* Spending on the market is $Y^0 P^{1-E}$ with the CES price index $P$, and within the market
+$S_j \propto p_j^{1-\sigma}$ (two-level CES, `TwoLevelCES`). The own-price elasticity is
+$-\sigma + (\sigma - E) S_j$, hence
+
+$$
+\sigma = \frac{1/m_j - E S_f}{1 - S_f}, \qquad E < \frac{1}{m_j}.
+$$
+
+The market elasticity is $-E$ at all prices, and the consumer harm has the closed form given for PCAIDS
+with $\varepsilon_m = -E$. A CES with an outside good reaches the same elasticities at the pre-merger prices
+with $w_0 = (E - 1)/(\sigma - 1)$, but only for $E > 1$.
+
+*PCAIDS* takes $\varepsilon_m = -E$ directly. Its own-price elasticity is $-(1 + k)(1 - w_j) - E w_j$, which is
+that of the CES with $\sigma = 1 + k$.
+
+At equal prices $\alpha p = \sigma = 1 + k$: all forms have the same own-price and cross-price elasticities
+before the merger, hence the same CMCR, and differ only in how elasticities change as prices rise. For
+shares of 40, 35 and 25%, a merger of the last two, a 30% margin and $E = 1$, the outside share is 21.8%,
+the CMCR 17.2% under every form, and the price effect 6.8% for linear demand, 7.4% for logit, 13.3% for CES
+and 14.9% for PCAIDS.
+
+A case with a stated outside share does not fix the market elasticity, and each form implies its own. It is
+reported as `implied_market_elasticity`: the elasticity of the units sold by all listed products with respect
+to a common percentage change of their prices, other sellers' prices fixed. For Heinz / Beech-Nut it is
+-0.11 for logit and linear demand, -0.08 for nested logit and -1.08 for CES and PCAIDS.
 
 ## 4. Concentration screens
 
@@ -187,18 +252,32 @@ of A and B. Rule sets, checked against the official texts:
   100 ordinarily needs no further analysis; in moderately concentrated markets an increase of more than
   100 warrants scrutiny; in highly concentrated markets an increase of 100 to 200 warrants
   scrutiny and more than 200 is presumed likely to enhance market power.
-- **EU Horizontal Merger Guidelines (2004)**, paragraphs 17 to 21: a combined share of 50% or more
+- **EU merger guidelines (2026)**, C(2026) 8802 final, for mergers notified from 1 January 2027.
+  Paragraph 133 lists structures that indicate no anticompetitive effects between competitors: (a) a combined
+  share below 25%; (b) a combined share below 50% and a delta below 150; (c) a post-merger HHI below 1,000;
+  (d) a post-merger HHI between 1,000 and 2,000 and a delta below 250. Exceptions remain possible
+  (footnote 197). Combined shares of 50% or more held over a sustained period are, save in exceptional
+  circumstances, evidence of a dominant position (116). For high combined shares (40% or more, 67) and highly
+  concentrated markets (HHI above 2,000, 69) clearance rests on substantial evidence pointing away
+  from anticompetitive effects (131).
+- **EU Horizontal Merger Guidelines (2004)**, for earlier cases, paragraphs 17 to 21: a combined share of 50% or more
   may itself indicate dominance (17); a share not above 25% indicates compatibility (18); post-merger HHI below 1,000
   (19); HHI of 1,000 to 2,000 with a delta below 250, or above 2,000 with a delta below 150 (20),
-  except in special circumstances. Paragraph 21: none of this creates a presumption either way.
+  except in special circumstances. Paragraph 21: the HHI levels create no presumption either way.
 
-Screen labels follow the guidelines' wording. The EU screen never reports a presumption of harm:
-a combined share of 50% or more is labelled "may indicate dominance" (paragraph 17). In the 2010
+The first three are the default; `eu2004` is selected in the case file or with `--rules`. Screen labels
+follow the guidelines' wording. The EU screens never report a presumption of harm: a combined share of 50%
+or more is labelled "may indicate dominance", and a structure outside the list of paragraph 133 is labelled
+"no indicator of absence of concerns". HHI, delta and share are rounded to nine decimals before they are
+compared, so that shares of 16% and 14% do not exceed 30% through binary rounding. In the 2010
 screen an increase of exactly 100 in a moderately concentrated market is neither "less than 100" nor
 "more than 100"; it is labelled "concerns unlikely" and the summary says so.
 
-The outside good is by default treated as atomistic (it adds nothing to the HHI); shares can
-alternatively be renormalised to the inside products.
+Other sellers count in the market, but their sizes are unknown and they add nothing to the HHI: the level
+is a lower bound, the change is exact. The outside good is not part of the market. `quick` and the
+templates leave it out of the shares (`outside = "exclude"`); the default for case files without this key
+treats it as a fringe of atomistic sellers, as version 0.1.0 did. An outside share derived from a market
+elasticity never enters the screens.
 
 ## 5. Unilateral-effects metrics
 
@@ -250,8 +329,8 @@ from the CMCR in two respects:
   efficiency also depends on the curvature of demand and on the rivals' price responses.
 
 If the CMCR is the same percentage for every merging product, for example in a symmetric merger, that
-saving restores all pre-merger prices and the two coincide. If no saving up to 99.9% suffices, the
-result is reported as not reachable.
+saving restores all pre-merger prices and the two coincide. The search starts between the smallest and the
+largest CMCR of a product. If no saving below 100% suffices, the result is reported as not reachable.
 
 **First-order approximation** (Jaffe and Weyl 2013). Write the post-merger first-order condition in
 markup form, $h(p) = -\Delta^{-1}_{\text{pre}} F_{\text{post}}(p)$ with $\Delta_{\text{pre}} = \Omega^{\text{pre}} \circ J^{\top}$. At the
@@ -279,23 +358,27 @@ footnote 7) uses, for CES demand, the version in log prices with each condition 
 $\%\Delta p \approx M \cdot \text{GUPPI}$; `merger_pass_through(..., log_prices=True)` implements it.
 
 **Hypothetical monopolist test.** The candidate market $S$ passes if the monopolist of $S$ (other
-prices held fixed, or re-optimising) raises the price of some product by at least the SSNIP $t$ at
-its profit-maximising prices (solver gate enforced). The critical-loss shortcut is $t/(t + m)$ with the
+prices held fixed, or re-optimising) raises the price of at least one product by the SSNIP $t$ or more at
+its profit-maximising prices (solver gate enforced). The product must be one sold by a merging firm: this
+is the wording of section 4.1.1 of the 2010 U.S. guidelines, which the case files follow. Section 4.3.A of
+the 2023 guidelines asks for a worsening of terms on at least one product in the group;
+`hypothetical_monopolist_test` without `merging` tests that version. The critical-loss shortcut is $t/(t + m)$ with the
 revenue-weighted Lerner margin $m$.
 
 **Welfare.** Consumer harm is the compensating variation $CS(p^0) - CS(p^1)$: closed form for logit,
-nested logit (inclusive value) and CES, a path integral for linear and PCAIDS. Producer surplus
+nested logit (inclusive value), CES and PCAIDS (section 3), a path integral for linear demand. Without a
+stated revenue all amounts are shares of the sales of the listed products, whatever the unit of prices. Producer surplus
 is variable profit $(p - c)q$ at each demand form's own implied costs.
 
 ## 6. Uncertainty
 
 Each Monte Carlo draw perturbs the supplied Lerner margins uniformly within $\pm h$ (clipped to 2% to 95%),
-draws the nesting parameter and the PCAIDS market elasticity from stated ranges, and optionally draws
+draws the nesting parameter and the market elasticity from stated ranges, and optionally draws
 the linear model's diversion ratios row by row from a Dirichlet distribution centred on the
 share-proportional default. Every demand form is recalibrated on the same perturbed margins, the post-merger
 equilibrium is solved under the solver gate, and the merging firms' revenue-weighted average price change is
 recorded. Draws that cannot be calibrated, or whose equilibrium fails the gate, are counted by cause,
-reported and excluded from the quantiles. The ensemble quantiles weight each demand form equally
+reported and excluded from the quantiles. The quantiles of all forms together weight each form equally
 over its successful draws.
 
 The bands are therefore conditional on inputs that can be calibrated: draws whose implied margins
@@ -306,7 +389,8 @@ towards low values; `MonteCarloResult.covered_range` reports the range the succe
 The bands reflect the assumed ranges, not a posterior; they are a sensitivity analysis.
 
 A range for the outside share can be stated as well. Each draw then rescales the inside shares to the
-drawn total. PCAIDS uses within-market shares only and is unaffected.
+drawn total. PCAIDS uses within-market shares only and is unaffected. In a case that states a market
+elasticity, its draws apply to every demand form and no outside share is drawn.
 
 ### One-at-a-time sensitivity
 
@@ -326,23 +410,26 @@ Interactions between inputs do not show in this analysis; the Monte Carlo bands 
 
 ### What shares and one margin identify
 
-`mergerlab quick` runs only the demand forms that its inputs identify:
+`mergerlab quick` knows shares, one margin and, if stated, prices. The margin of a single-product firm gives
+its own-price elasticity, $e = -1/m$. How customers who leave it split between the other firms and the outside
+is not identified; the market elasticity closes this gap (default $-1$, `--market-elasticity`). Logit, CES,
+linear and PCAIDS are then calibrated as in section 3, with these assumptions:
 
-- **PCAIDS** always. The margin of a single-product firm gives its own-price elasticity, $e = -1/m$. The
-  market elasticity is an assumption (default $-1$).
-- **Logit and CES** if the outside share is known. One margin then fixes $\alpha = 1/(m\,p\,(1 - s))$ or, from the
-  CES margin formula above, $\sigma = (1/m - w)/(1 - w)$. If the shares sum to less than 100% the remainder is
-  taken as the outside good; if they sum to 100% these forms run only with a stated outside share. One
-  margin cannot identify it.
-- **Linear** under two further assumptions, margins of the other firms from the logit fit and
-  diversion proportional to shares, and therefore only where logit runs.
-- **Nested logit** never: nests and the nesting parameter are not among the inputs.
+- customers spread over the other firms in proportion to market shares;
+- margins of the other firms follow from the demand form, for linear demand from the logit fit;
+- if the shares sum to less than 100%, the remainder are other sellers in the market with fixed prices.
 
-PCAIDS has no outside good: spending that leaves a product goes to the listed firms in proportion to
-their shares, and the market shrinks only through the assumed market elasticity. Logit, CES and linear
-send part of it to the outside good. With the same shares and margin PCAIDS therefore usually gives the
-larger price effect. Heinz / Beech-Nut, with an outside share of 2.2%, is an exception (4.2% against
-5.0% under logit).
+An explicit `--outside-share` replaces the market elasticity for logit, CES and linear demand; PCAIDS keeps the
+market elasticity. Nested logit needs nests and a nesting parameter, which only a case file can state.
+
+With equal prices the forms share all elasticities before the merger, so differences between them are due to
+curvature: elasticities rise fastest with prices under linear demand and logit, and little under CES and
+PCAIDS, where the price effect is therefore larger.
+
+With a stated outside share this comparison does not hold. In Heinz / Beech-Nut, PCAIDS and CES have the same
+CMCR (5.7%), below the 8.0% of logit and linear demand, because their market elasticity of -1.08 instead of
+-0.11 sends more customers out of the market. The price effect of PCAIDS (4.0%) stays below that of logit
+(5.0%) for this reason, although its curvature works in the other direction.
 
 ## 7. Concentration-based consumer harm (Koh 2025)
 
@@ -399,4 +486,5 @@ the 400 markets.
 - Werden, G. (1996). A robust test for consumer welfare enhancing mergers among sellers of differentiated products. *Journal of Industrial Economics* 44(4), 409-413.
 - U.S. Department of Justice and Federal Trade Commission (2023). *Merger Guidelines*.
 - U.S. Department of Justice and Federal Trade Commission (2010). *Horizontal Merger Guidelines*.
+- European Commission (2026). *Guidelines on the assessment of mergers under Council Regulation (EC) No 139/2004*, C(2026) 8802 final, 7.12.2026.
 - European Commission (2004). *Guidelines on the assessment of horizontal mergers*, OJ C 31, 5.2.2004, p. 5.
