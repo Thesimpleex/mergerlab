@@ -43,10 +43,9 @@ h3 { font-size:12px; font-weight:500; letter-spacing:.09em; text-transform:upper
   color:var(--muted); margin:34px 0 10px; }
 p { margin:0 0 12px; max-width:760px; }
 .sub { font-size:14px; color:var(--ink2); margin:0 0 18px; }
-.keyfigs { display:grid; margin:44px 0 0; border-top:1px solid var(--ink); }
-.kf { padding:24px 24px 6px 0; }
-.kf + .kf { padding-left:24px; border-left:1px solid var(--rule); }
-.kf .v { font-size:38px; font-weight:300; letter-spacing:-.035em; line-height:1.05;
+.keyfigs { display:grid; column-gap:32px; margin:44px 0 0; border-top:1px solid var(--ink); }
+.kf { padding:24px 0 6px; min-width:0; }
+.kf .v { font-size:30px; font-weight:300; letter-spacing:-.035em; line-height:1.05;
   font-variant-numeric:tabular-nums; white-space:nowrap; }
 .kf .v.hot { color:var(--accent); }
 .kf .l { font-size:13.5px; line-height:1.45; color:var(--ink2); margin-top:12px; max-width:230px; }
@@ -89,7 +88,6 @@ footer p { max-width:none; margin:0 0 4px; }
   h2 { break-after:avoid; } }
 @media (max-width: 760px) { main { padding:40px 22px 56px; } h1 { font-size:34px; }
   .keyfigs { grid-template-columns:1fr 1fr !important; }
-  .kf:nth-child(odd) { padding-left:0; border-left:0; }
   .kf .v { font-size:27px; } h2 { font-size:22px; }
   .exh .chart.wide { display:none; } .exh .chart.narrow { display:block; }
   .scroll table { min-width:560px; } .scroll table.wrap { min-width:0; }
