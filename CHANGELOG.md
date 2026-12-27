@@ -15,9 +15,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Calibration to a market elasticity (`market_elasticity` in `[market]`, `Market.market_elasticity`) as
   an alternative to a known outside share. Logit, nested logit and linear demand derive their outside
   share from it, CES becomes a two-level CES (`TwoLevelCES`), PCAIDS uses it directly. `quick` uses it by
-  default (-1), so its demand forms differ in shape only.
+  default (-1), so that at equal prices its demand forms differ in shape only. Linear demand with several
+  stated margins can miss it; the output then lists the elasticity of each form.
 - Other sellers (`other_sellers` in a case file, `Shares.within(..., others=...)`): sellers in the market
-  that are not listed. They keep their prices and count in every market share, but not in the HHI.
+  that are not listed. They keep their prices, which understates the price effect, and count in every
+  market share, but not in the HHI.
 - Rule set `eu2026` for the EU merger guidelines of 7 December 2026, C(2026) 8802 final, which apply to
   mergers notified from 1 January 2027.
 - The market elasticity each demand form implies, and the CMCR of every merging product, in the
@@ -51,8 +53,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Tables fit the width of the terminal, and the HTML memo has a layout for narrow windows.
 - `simulate` needs less than half the processor time: CES is calibrated in closed form or by a
   one-dimensional search, and the solver switches to Newton steps earlier. The solver gate is
-  unchanged at 1e-10 and published results agree with 0.1.0 within solver tolerance. scipy is loaded
-  only when it is needed, which shortens the start of every command.
+  unchanged at 1e-10, and these changes leave published results the same within solver tolerance. scipy
+  is loaded only when it is needed, which shortens the start of every command.
 
 ### Corrected
 
@@ -63,6 +65,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   to 6.5% (median 4.1%) to 2.5 to 6.1% (median 3.9%). The lower end of the consumer harm across all forms
   is therefore 18.8 instead of 20.1 million USD, and the 5th percentile of the price increase across all
   forms 2.5% instead of 2.6%. The other four forms do not change.
+  **Existing case files need one edit**: a file written for 0.1.0 gives the old PCAIDS values until
+  `outside_share` is renamed to `other_sellers` and `outside_price` to `other_sellers_price`, where the
+  outside share stands for sellers in the market. PCAIDS prints a hint in this case. The HHI treatment of
+  existing files is unchanged.
+- `screen` treated the part of the market not covered by the shares as many small sellers. With shares of 20
+  and 10% it reported no concerns at an HHI of 900, although the HHI is 5,800 if the other 70% are one firm.
+  Every rule set is now applied at both ends of this range, and a reading that differs is reported as
+  "depends on the other sellers". The readings for Heinz / Beech-Nut do not change.
+- The hypothetical monopolist test left out demand forms under which the monopolist's prices rise without
+  bound, for example CES and PCAIDS for a candidate market of all firms. This is now a passed test, and a
+  test without a solution is listed as not determined.
 - The documentation said that the five Heinz / Beech-Nut results differ through the demand form alone. The
   forms also imply different market elasticities, from -0.08 (nested logit) to -1.08 (CES, PCAIDS).
 - Without a stated revenue and with prices other than one, amounts depended on the unit of prices and on
@@ -82,8 +95,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - If the merged firm serves the whole market and market demand is unit elastic, no finite post-merger
   price exists. The solver accepted a point on the way to infinity, because the scaled residual tends
   to zero there: for two PCAIDS firms with 52.6 and 47.4% and a 30% margin 0.1.0 reported a price
-  increase of about 1e15%. This is now a solver failure with the reason. Published results are not
-  affected.
+  increase of about 1e15%. This is now a solver failure with the reason, also where demand is less than
+  unit elastic. Published results are not affected.
 - `evaluate_divestitures` with an efficiency above zero also applied the merger's cost saving to the
   divested product, although the buyer is documented to inherit its pre-merger cost. The remaining
   harm was understated and the ranking could change. In the bundled multi-product example under logit

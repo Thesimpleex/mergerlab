@@ -134,7 +134,7 @@ The CMCR printed here is that of Heinz, the second product. A calibration or sol
 ## Method
 
 - **Supply.** Firms set prices as in Bertrand-Nash competition. Observed prices identify marginal costs; the merger changes who owns what, and the first-order conditions are solved again. A solution counts only if the scaled residual is below 1e-10.
-- **Demand.** Logit, nested logit, CES, linear and PCAIDS, each calibrated from shares, prices and as few as one margin, with either a known outside share or a market elasticity that all forms have in common.
+- **Demand.** Logit, nested logit, CES, linear and PCAIDS, each calibrated from shares, prices and as few as one margin, with either a known outside share or a market elasticity that all forms have in common (linear demand can miss it if several margins are stated).
 - **Measures.** HHI screens of the U.S. merger guidelines of 2023 and 2010 and the EU guidelines of 2026 and 2004, GUPPI, CMCR, first-order approximation, hypothetical monopolist test, consumer harm and divestiture ranking.
 - **Uncertainty.** Monte Carlo draws over margins, nesting parameter, market elasticity, outside share and diversion ratios. Draws that cannot be calibrated are counted, reported and excluded.
 
@@ -150,7 +150,7 @@ Derivations are in [`docs/methodology.md`](docs/methodology.md). The economics i
 
 - **A screen, not an estimate.** Effects follow from the demand form, the calibrated margins and Bertrand pricing; no demand is estimated, and the spread across forms is model risk.
 - **Unobserved inputs.** In the case study only shares and market size are public. The margin, the nesting parameter, the market elasticity and the diversion ratios are assumptions. Accounting margins are not incremental margins.
-- **Outside good and other sellers.** Results depend on how many customers leave the market when prices rise. `quick` derives this from a market elasticity, by default -1, which is an assumption. Sellers that are not listed keep their prices; in the case study these 2.2% are the only alternative to the three brands. Their sizes are unknown, so the HHI level is a lower bound.
+- **Outside good and other sellers.** Results depend on how many customers leave the market when prices rise. `quick` derives this from a market elasticity, by default -1, which is an assumption. Sellers that are not listed keep their prices, which understates the price effect: listed as one firm that can respond, they raise it. In the case study these 2.2% are the only alternative to the three brands. Their sizes are unknown, so the HHI level is a lower bound, and a guideline reading that depends on them is reported as such.
 - **Bands.** They reflect the stated ranges, are not a posterior, and are conditional on inputs that can be calibrated. This tilts nested logit towards low nesting parameters.
 - **Sensitivity.** One input moves at a time, so interactions do not show.
 - **Welfare.** Consumer harm is exact for logit, nested logit and CES with an outside good; for linear demand, PCAIDS and CES with a market elasticity it is exact only without income effects.

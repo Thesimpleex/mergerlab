@@ -89,7 +89,10 @@ contraction in general; see section 8.
 The residual alone does not exclude prices that rise without bound. A firm that serves a whole
 market with unit-elastic demand earns the same revenue at every price and saves cost by selling less, so
 $F_j/q_j \to 0$ as $p \to \infty$ although no equilibrium exists. A candidate more than ten times above
-the starting prices is therefore accepted only if a further Newton step leaves it in place.
+the starting prices is therefore accepted only if a further Newton step leaves it in place. If demand is
+even less elastic, $F_j/q_j$ stays above zero; when no start leads to a solution, the solver checks whether
+a firm's profit rises with every common increase of its prices. Both cases are reported as "prices rise
+without bound".
 
 **Corner solutions.** Under linear demand the first-order conditions of all products can hold together
 only at negative sales of one of them, typically a small product bought by a large rival. The merged firm
@@ -210,8 +213,12 @@ $$
 
 With several margins or with nests $s_0$ is found by a bracketed root search over the same two conditions.
 
-*Linear.* Outside share, missing margins and slopes come from the logit calibration, so that
-$D_{jk} = (1 - s_0) S_k / (1 - (1 - s_0) S_j)$. The Jacobian at the pre-merger prices is that of logit.
+*Linear.* The outside share and missing margins come from the logit calibration, so that
+$D_{jk} = (1 - s_0) S_k / (1 - (1 - s_0) S_j)$. With one stated margin the Jacobian at the pre-merger prices
+is that of logit, and the market elasticity is $-E$. With several stated margins the own-price slopes
+reproduce each of them, while logit fits them in the least-squares sense; the market elasticity of linear
+demand then differs from $-E$. For shares of 40, 35 and 25% with margins of 20, 45 and 30% and $E = 1$ it is
+-1.16. The output lists the elasticities by form in this case.
 
 *CES.* Spending on the market is $Y^0 P^{1-E}$ with the CES price index $P$, and within the market
 $S_j \propto p_j^{1-\sigma}$ (two-level CES, `TwoLevelCES`). The own-price elasticity is
@@ -228,7 +235,7 @@ with $w_0 = (E - 1)/(\sigma - 1)$, but only for $E > 1$.
 *PCAIDS* takes $\varepsilon_m = -E$ directly. Its own-price elasticity is $-(1 + k)(1 - w_j) - E w_j$, which is
 that of the CES with $\sigma = 1 + k$.
 
-At equal prices $\alpha p = \sigma = 1 + k$: all forms have the same own-price and cross-price elasticities
+At equal prices and with one stated margin $\alpha p = \sigma = 1 + k$: all forms have the same own-price and cross-price elasticities
 before the merger, hence the same CMCR, and differ only in how elasticities change as prices rise. For
 shares of 40, 35 and 25%, a merger of the last two, a 30% margin and $E = 1$, the outside share is 21.8%,
 the CMCR 17.2% under every form, and the price effect 6.8% for linear demand, 7.4% for logit, 13.3% for CES
@@ -274,7 +281,10 @@ screen an increase of exactly 100 in a moderately concentrated market is neither
 "more than 100"; it is labelled "concerns unlikely" and the summary says so.
 
 Other sellers count in the market, but their sizes are unknown and they add nothing to the HHI: the level
-is a lower bound, the change is exact. The outside good is not part of the market. `quick` and the
+is a lower bound, the change is exact. With a joint share $s_o$ the HHI is at most $10^4 s_o^2$ higher, if
+they are one firm. Every rule set is applied at both ends. For a given change and combined share the readings
+only move from milder to stricter as the HHI rises, so equal readings at both ends hold in between; if they
+differ, the result is "depends on the other sellers" with both readings and both HHI values. The outside good is not part of the market. `quick` and the
 templates leave it out of the shares (`outside = "exclude"`); the default for case files without this key
 treats it as a fringe of atomistic sellers, as version 0.1.0 did. An outside share derived from a market
 elasticity never enters the screens.
@@ -362,7 +372,9 @@ prices held fixed, or re-optimising) raises the price of at least one product by
 its profit-maximising prices (solver gate enforced). The product must be one sold by a merging firm: this
 is the wording of section 4.1.1 of the 2010 U.S. guidelines, which the case files follow. Section 4.3.A of
 the 2023 guidelines asks for a worsening of terms on at least one product in the group;
-`hypothetical_monopolist_test` without `merging` tests that version. The critical-loss shortcut is $t/(t + m)$ with the
+`hypothetical_monopolist_test` without `merging` tests that version. If the candidate market is the whole
+market and its elasticity is -1 or weaker, the monopolist gains from every further increase; this passes the
+test and is reported as an increase without bound. The critical-loss shortcut is $t/(t + m)$ with the
 revenue-weighted Lerner margin $m$.
 
 **Welfare.** Consumer harm is the compensating variation $CS(p^0) - CS(p^1)$: closed form for logit,
@@ -417,7 +429,10 @@ linear and PCAIDS are then calibrated as in section 3, with these assumptions:
 
 - customers spread over the other firms in proportion to market shares;
 - margins of the other firms follow from the demand form, for linear demand from the logit fit;
-- if the shares sum to less than 100%, the remainder are other sellers in the market with fixed prices.
+- if the shares sum to less than 100%, the remainder are other sellers in the market with fixed prices. This
+  understates the price effect, because prices are strategic complements: with shares of 30 and 25%, a margin
+  of 40% and $E = 1$, PCAIDS gives 15.2% if the remaining 45% are unlisted and 17.4% if they are listed as one
+  firm that responds.
 
 An explicit `--outside-share` replaces the market elasticity for logit, CES and linear demand; PCAIDS keeps the
 market elasticity. Nested logit needs nests and a nesting parameter, which only a case file can state.

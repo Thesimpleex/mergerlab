@@ -36,7 +36,9 @@ the message names the file, the line and the nearest valid key.
 ## Other sellers, outside good, market elasticity
 
 Other sellers compete in the market but are not listed: they count in every market share, and their
-prices stay fixed. The outside good is what customers buy when they leave the market: it belongs to
+prices stay fixed, which understates the price effect. As their sizes are unknown, the HHI level is a
+lower bound; a guideline reading that changes if they are one firm is shown as "depends on the other
+sellers". The outside good is what customers buy when they leave the market: it belongs to
 the demand of logit, nested logit, CES and linear, but not to the market shares and the HHI, so set
 `outside = "exclude"` in `[screens]`.
 
@@ -48,8 +50,11 @@ the market is stated in one of two ways:
   elasticity, which is printed; PCAIDS has no outside good and takes `market_elasticity` from
   `[models.pcaids]`.
 - `market_elasticity`, for example `-1.0`, if it is not: a price increase of 1% by all sellers lowers
-  the units sold in the market by 1%. Every demand form is calibrated to it. It must be weaker than
-  the elasticity of a single firm, `1 / margin`.
+  the units sold in the market by 1%. Every demand form is calibrated to it; linear demand fits all
+  stated margins first and meets it exactly only if one margin is stated. It must be weaker than the
+  elasticity of a single firm, `1 / margin`. Remove `outside_share_range` when switching to it.
 
 A file with `other_sellers` and neither of the two treats these sellers as the only alternative to the
-listed products. Without `other_sellers_price` they charge the average price per unit.
+listed products. In files written for 0.1.0, `outside_share` often stands for such sellers: PCAIDS leaves
+an outside share out of the market, so rename it to `other_sellers` (and `outside_price` to
+`other_sellers_price`). Without `other_sellers_price` they charge the average price per unit.
