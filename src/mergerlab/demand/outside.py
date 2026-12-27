@@ -21,7 +21,7 @@ import numpy as np
 from .._numeric import bracketed_root
 from ..errors import CalibrationError, market_too_elastic
 from ..market import Market
-from ..units import FloatArray, ShareBasis
+from ..units import ShareBasis
 from .logit import _fit_inverse_scale
 from .nested_logit import _nest_matrix
 
@@ -54,7 +54,7 @@ def implied_outside_share(
         """Market elasticity in absolute value, per unit of outside share."""
         system = eye - omega * (within + (1.0 - outside) * v[None, :])
         try:
-            markups: FloatArray = np.linalg.solve(system, ones)
+            markups = np.asarray(np.linalg.solve(system, ones), dtype=np.float64)
         except np.linalg.LinAlgError as exc:
             raise CalibrationError("singular multi-product markup system") from exc
         return size / _fit_inverse_scale(markups / p, margins)[0]
