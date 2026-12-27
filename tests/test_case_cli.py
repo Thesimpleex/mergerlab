@@ -381,3 +381,42 @@ def test_one_market_elasticity_holds_for_every_demand_form():
     data["models"]["pcaids"] = {"market_elasticity": -0.8}
     with pytest.raises(CaseError, match=r"-0\.8 here and -1\.2 in \[market\]"):
         parse_case(data)
+
+
+def test_memo_highlights_nothing_if_all_forms_need_the_same_saving():
+    html = _memo(quick_case([30, 25, 25, 20], [1, 2], 40).toml)
+    exhibit = re.search(r'<section class="exh" id="exhibit-2">.*?</section>', html)[0]
+    assert "Keeping prices flat takes average marginal-cost savings of 19.2%</h2>" in exhibit
+    assert "depending on the demand form" not in exhibit
+    assert "#c8102e" not in exhibit.lower() and "#f3d0d6" not in exhibit.lower()
+    first = re.search(r'<section class="exh" id="exhibit-1">.*?</section>', html)[0]
+    assert "#c8102e" in first.lower()  # price effects differ, the largest is marked
+
+
+def test_memo_without_revenue_has_no_duplicate_columns_or_headings():
+    html = _memo(quick_case([30, 25, 25, 20], [1, 2], 40).toml)
+    welfare = re.search(r'<section id="welfare">.*?</section>', html)[0]
+    assert "Share of pre-merger sales" not in welfare
+    assert welfare.count("Consumer and producer surplus") == 1
+    assert (
+        "<h2>Consumer harm is 3.9% to 10.5% of the listed products&#x27; sales, before" in welfare
+    )
+    assert "equivalent to <b>6.4%</b> of the listed products' sales.</p>" in html
+    assert "(% of the listed products" not in html
+    money = _memo(quick_case([30, 25, 25, 20], [1, 2], 40, revenue=100).toml)
+    assert "Share of pre-merger sales" in money
+
+
+def test_memo_states_the_range_of_the_hhi_where_it_decides_a_reading():
+    html = _memo(quick_case([20, 10], [1, 2], 40).toml)
+    assert "HHI rises to between 900 and 5,800 and the merged firm holds 30.0%" in html
+    assert "0 of 3 rule sets raise a presumption, 3 depend on the other sellers" in html
+    assert "HHI rises from 4,765 to 5,301" in " ".join(
+        render_report(analyze(load_case(EXAMPLE), draws=0)).split()
+    )
+
+
+def test_memo_quotes_the_eu_guidelines_with_their_exceptions():
+    html = _memo(quick_case([40, 35, 25], [2, 3], 30).toml)
+    assert "indicative of no anticompetitive effects, with exceptions (footnote 197)" in html
+    assert "structures without concerns" not in html

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 
@@ -217,10 +218,29 @@ class ModelOutcome:
     residual: float | None = None
     method: str | None = None
     implied_market_elasticity: float | None = None
+    meets_market_elasticity: bool | None = None
 
     @property
     def ok(self) -> bool:
         return self.status == "ok"
+
+
+def _meets_market_elasticity(spec: ModelSpec, market: Market, implied: float) -> bool | None:
+    """Whether the calibrated form has the market elasticity that ``market`` states.
+
+    Linear demand fits every stated margin exactly and has no parameter left for the market
+    elasticity. It meets it if its slopes are those of the logit it takes the outside share
+    from, that is if one margin is known, or several that agree with that logit.
+    """
+    if market.market_elasticity is None:
+        return None
+    if spec.kind != "linear":
+        return True
+    try:
+        logit = calibrate(ModelSpec("logit"), market)
+    except CalibrationError:
+        return False
+    return math.isclose(implied, aggregate_elasticity(logit.demand, market.prices), rel_tol=5e-4)
 
 
 def failure(exc: EquilibriumNotFound, market: Market) -> tuple[str, str]:
@@ -283,6 +303,7 @@ def simulate_one(
         return ModelOutcome(spec, "calibration_failed", str(exc))
     demand, p0, c0 = cal.demand, market.prices, cal.costs
     of_market = aggregate_elasticity(demand, p0)
+    meets = _meets_market_elasticity(spec, market, of_market)
     changed = market.ownership.merging_products(post)
     eff = np.zeros(p0.size)
     eff[changed] = np.broadcast_to(np.asarray(efficiency, dtype=float), p0.shape)[changed]
@@ -292,7 +313,12 @@ def simulate_one(
     except EquilibriumNotFound as exc:
         status, message = failure(exc, market)
         return ModelOutcome(
-            spec, status, message, calibration=cal, implied_market_elasticity=of_market
+            spec,
+            status,
+            message,
+            calibration=cal,
+            implied_market_elasticity=of_market,
+            meets_market_elasticity=meets,
         )
     try:
         q0 = demand.quantities(p0)
@@ -317,6 +343,7 @@ def simulate_one(
             residual=eq.residual,
             method=eq.method,
             implied_market_elasticity=of_market,
+            meets_market_elasticity=meets,
         )
     return ModelOutcome(
         spec,
@@ -336,7 +363,20 @@ def simulate_one(
         eq.residual,
         eq.method,
         of_market,
+        meets,
     )
+
+
+def _with_fringe_hint(o: ModelOutcome, market: Market) -> ModelOutcome:
+    """Point out that PCAIDS leaves out an outside share that the screens count as sellers."""
+    if o.spec.kind != "pcaids" or o.calibration is None:
+        return o
+    hint = (
+        f"leaves the outside share of {market.shares.outside:.1%} out of the market and rescales "
+        "the listed shares to 100%; if it stands for sellers in the market, state it as "
+        "other_sellers"
+    )
+    return replace(o, calibration=replace(o.calibration, notes=(*o.calibration.notes, hint)))
 
 
 def simulate_merger(
@@ -353,8 +393,9 @@ def simulate_merger(
     ``efficiency`` is the proportional marginal-cost saving on the merging firms' products
     (a scalar or one value per product). Each demand system is calibrated to the same
     prices, shares and margins. With ``market.market_elasticity`` they share the market
-    elasticity as well, so that differences in the predicted price effect are due to the demand
-    form. With a known outside share each form implies its own market elasticity
+    elasticity as well (linear demand only if the margins allow it, ``meets_market_elasticity`` of
+    the outcome), so that at equal prices differences in the predicted price effect are due to the
+    demand form. With a known outside share each form implies its own market elasticity
     (``implied_market_elasticity`` of the outcome), which is a second source of differences.
     """
     if market.ownership.n_products != post.n_products:
@@ -364,6 +405,8 @@ def simulate_merger(
         raise ValueError("the post-merger ownership does not differ from the pre-merger one")
     conc = concentration(market.shares, market.ownership, post, outside=outside)  # type: ignore[arg-type]
     outcomes = [simulate_one(m, market, post, efficiency, tol) for m in models]
+    if market.shares.has_outside and outside == "atomistic":
+        outcomes = [_with_fringe_hint(o, market) for o in outcomes]
     weights = market.prices * market.quantities()
     return SimulationResult(
         market,

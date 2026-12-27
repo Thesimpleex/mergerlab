@@ -184,11 +184,14 @@ def test_eu2026_names_high_shares_and_highly_concentrated_markets():
     assert "high combined share (40.0%)" in screen_eu2026(conc(1701, 300, share=0.40)).summary
 
 
-def exact_status(shares, merged):
-    """Readings from integer percent shares in integer arithmetic."""
+def exact_status(shares, merged, unknown=0):
+    """Readings from integer percent shares in integer arithmetic.
+
+    ``unknown`` is the size of one further seller, in percentage points.
+    """
     a, b = (shares[i] for i in merged)
     delta = 2 * a * b
-    post = sum(x * x for x in shares) + delta
+    post = sum(x * x for x in shares) + delta + unknown**2
     s = a + b
     us2023 = "presumed_harmful" if delta > 100 and (post > 1800 or s > 30) else "no_presumption"
     if delta < 100 or post < 1500 or (post <= 2500 and delta == 100):
@@ -210,7 +213,7 @@ def exact_status(shares, merged):
 
 def test_readings_at_integer_percentages_are_free_of_binary_rounding():
     """Every pair of integer shares, in several markets, with and without other sellers."""
-    checked = 0
+    checked = depends = 0
     for a in range(1, 60):
         for b in range(1, a + 1):
             for rest in ([20, 10], [30], [10, 10, 5], [25, 15], [12, 8, 5, 5], [1]):
@@ -223,10 +226,17 @@ def test_readings_at_integer_percentages_are_free_of_binary_rounding():
                 others = (100 - total) / 100 if total < 100 else None
                 s = Shares.within([x / 100 for x in shares], "revenue", others)
                 c = concentration(s, pre, pre.merged(owners[:2]))
-                found = {r.ruleset: r.status for r in screen(c, ALL_RULESETS)}
-                assert found == exact_status(shares, (0, 1)), shares
+                low = exact_status(shares, (0, 1))
+                high = exact_status(shares, (0, 1), unknown=100 - total)
+                for r in screen(c, ALL_RULESETS):
+                    ends = (low[r.ruleset], high[r.ruleset])
+                    if ends[0] == ends[1]:
+                        assert (r.status, r.bounds) == (ends[0], None), shares
+                    else:
+                        assert (r.status, r.bounds) == ("depends_on_others", ends), shares
+                        depends += 1
                 checked += 1
-    assert checked > 5000
+    assert checked > 5000 and depends > 1000
 
 
 def test_other_sellers_count_in_the_market_and_the_outside_good_only_on_request():
@@ -238,3 +248,52 @@ def test_other_sellers_count_in_the_market_and_the_outside_good_only_on_request(
     assert inside.hhi_pre == pytest.approx(37.5**2 + 25**2 + 25**2)
     everything = concentration(s, owners, post)
     assert everything.merged_share == pytest.approx(0.5)
+
+
+def unlisted(*shares):
+    """Two or more listed firms, the first two merge, the rest of the market is of unknown size."""
+    pre = Ownership.from_owners([f"F{i}" for i in range(len(shares))])
+    s = Shares.within([x / 100 for x in shares], "revenue", (100 - sum(shares)) / 100)
+    return concentration(s, pre, pre.merged(["F0", "F1"]))
+
+
+def test_no_all_clear_from_an_hhi_that_is_only_a_lower_bound():
+    c = unlisted(20, 10)  # HHI 900 if the other 70% are many, 900 + 70^2 if they are one firm
+    assert (c.hhi_post, c.hhi_post_upper) == (pytest.approx(900), pytest.approx(5800))
+    assert c.hhi_pre_upper == pytest.approx(5400)
+    results = {r.ruleset: r for r in screen(c, ALL_RULESETS)}
+    assert {r.status for r in results.values()} == {"depends_on_others"}
+    assert results["us2023"].bounds == ("no_presumption", "presumed_harmful")
+    assert results["us2010"].bounds == ("unlikely_concerns", "presumed_harmful")
+    assert results["eu2026"].bounds == ("unlikely_concerns", "no_indicator")
+    assert results["eu2004"].bounds == ("unlikely_concerns", "warrants_scrutiny")
+    for r in results.values():
+        assert "900 (many small sellers)" in r.summary and "5,800 (one firm)" in r.summary
+
+
+def test_reasons_that_do_not_rest_on_the_hhi_level_give_a_reading_all_the_same():
+    a = screen_eu2026(unlisted(15, 5))  # point (a), share below 25%
+    b = screen_eu2026(unlisted(28, 2))  # point (b), share below 50% and delta 112
+    assert a.status == b.status == "unlikely_concerns"
+    assert "(point a)" in a.summary and "(point c)" not in a.summary
+    assert "(point b)" in b.summary and "HHI" not in b.summary
+    high = screen_us2023(unlisted(30, 25))
+    assert high.status == "presumed_harmful"
+    assert "post-merger HHI of at least 3,025 exceeds 1,800" in high.summary
+    low = screen_us2010(unlisted(20, 18, 15, 15, 12, 10))  # HHI 2,138, with one more firm 2,238
+    assert low.status == "warrants_scrutiny"
+
+
+def test_equal_readings_at_both_ends_hold_in_between():
+    """Two unknown sellers of any sizes never give a reading outside the two ends."""
+    order = ["unlikely_concerns", "no_presumption", "warrants_scrutiny", "no_indicator"]
+    order += ["presumed_harmful", "possible_dominance"]
+    for listed in ((20, 10), (15, 5), (24, 6), (30, 12), (35, 4), (12, 11, 30)):
+        rest = 100 - sum(listed)
+        ends = {r.ruleset: r.bounds or (r.status,) * 2 for r in screen(unlisted(*listed))}
+        for x in range(rest + 1):
+            shares = [*listed, x, rest - x]
+            for name, status in exact_status(shares, (0, 1)).items():
+                if name in ends:
+                    low, high = (order.index(s) for s in ends[name])
+                    assert low <= order.index(status) <= high

@@ -359,7 +359,7 @@ def _cmd_screen(args: argparse.Namespace) -> int:
             console.print(
                 Text(
                     f"Shares sum to {total:g}%; the remaining {100 * inferred:.4g}% are other "
-                    "sellers of unknown size. The HHI level is a lower bound, its change is exact.",
+                    "sellers of unknown size.",
                     style="dim",
                 )
             )

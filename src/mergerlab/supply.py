@@ -15,6 +15,7 @@ gate (default 1e-10); otherwise :class:`EquilibriumNotFound` is raised.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -220,6 +221,26 @@ def _is_finite_solution(
     return bool(np.max(np.abs(step) / p) < 1e-3)
 
 
+def _profit_grows_without_bound(
+    demand: Demand, costs: FloatArray, omega: FloatArray, start: FloatArray
+) -> bool:
+    """Whether some firm gains from raising all its prices together, however high they are.
+
+    This is so for a firm that serves a whole market whose elasticity is -1 or weaker: its
+    revenue does not fall, and it saves the cost of the units it no longer sells.
+    """
+    for row in np.unique(omega, axis=0):
+        profits = []
+        for factor in (1.0, 1e2, 1e4, 1e6):
+            p = np.where(row > 0, factor * start, start)
+            if not demand.is_valid(p):
+                break
+            profits.append(float(row @ ((p - costs) * demand.quantities(p))))
+        if len(profits) == 4 and all(a < b for a, b in pairwise(profits)):
+            return True
+    return False
+
+
 @np.errstate(divide="ignore", over="ignore", invalid="ignore")
 def solve_bertrand(
     demand: Demand,
@@ -245,8 +266,9 @@ def solve_bertrand(
     ------
     EquilibriumNotFound
         If no start produced a solution below the gate. ``diagnostics`` lists the
-        residual reached from each start and by which method; ``withdrawn`` in it lists the
-        products that would have negative sales, if that is the reason.
+        residual reached from each start and by which method; ``unbounded`` in it is true if
+        prices rise without bound, and ``withdrawn`` lists the products that would have negative
+        sales, if one of these is the reason.
     """
     omega = _omega(ownership)
     costs = np.asarray(costs, dtype=float)
@@ -312,10 +334,11 @@ def solve_bertrand(
                 cand, demand.quantities(cand), r2, "hybr+newton", total_iter, idx + 1, attempts
             )
 
-    if unbounded:
+    if unbounded or _profit_grows_without_bound(demand, costs, omega, start):
         raise EquilibriumNotFound(
             "prices rise without bound: no finite price vector satisfies the first-order "
-            "conditions, because too few customers leave when the merged firm raises prices",
+            "conditions, because too few customers leave when the firm that serves the whole "
+            "market raises prices",
             {"gate": tol, "unbounded": True, "attempts": attempts, "demand": demand.name},
         )
     withdrawn = demand.withdrawn_products(costs, omega)

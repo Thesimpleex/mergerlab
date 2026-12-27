@@ -76,8 +76,13 @@ Also the output of `demo`.
 - `forms[].foc_residual`: scaled first-order-condition residual of the solution
 - `forms[].monte_carlo.ok`, `forms[].monte_carlo.calibration_failed`,
   `forms[].monte_carlo.solver_failed`: number of draws by outcome
-- `forms[].hypothetical_monopolist.passes`, `forms[].hypothetical_monopolist.max_price_increase`:
-  the largest increase among the products of the merging firms
+- `forms[].hypothetical_monopolist.status`: `ok`; `unbounded`, the monopolist's profit rises with its
+  prices without limit, which passes the test; `corner_solution` or `solver_failed`, the test is not
+  determined
+- `forms[].hypothetical_monopolist.passes`: `true` or `false`, `null` if not determined
+- `forms[].hypothetical_monopolist.max_price_increase`: the largest increase among the products of the
+  merging firms, or the text `"unbounded"`
+- `forms[].hypothetical_monopolist.message`: the reason if the status is not `ok`
 - `forms[].notes[]`: assumptions made in the calibration
 - `ensemble.price_band.p05`, `ensemble.price_band.p50`, `ensemble.price_band.p95`: all demand forms
   with equal weight
@@ -88,7 +93,8 @@ Also the output of `demo`.
   threshold of the test
 
 With `--draws 0` the bands and the `monte_carlo` objects are `null`. Without a
-`[hypothetical_monopolist]` section in the case file the objects of that name are `null`.
+`[hypothetical_monopolist]` section in the case file the objects of that name are `null`, and so are
+those of demand forms without a result.
 
 ## quick
 
@@ -148,14 +154,18 @@ Every key of **simulate** (no bands are drawn), and:
 
 ### concentration
 
-- `hhi_pre`, `hhi_post`, `delta_hhi`, `merged_share`
+- `hhi_pre`, `hhi_post`, `delta_hhi`, `merged_share`: sellers that are not listed add nothing to the HHI
+- `hhi_pre_upper_bound`, `hhi_post_upper_bound`: HHI if the sellers that are not listed are one firm;
+  equal to the values above if there are none
 - `firms_pre`, `firms_post`: number of listed firms
 
 ### screens
 
 - `ruleset` (`us2023`, `us2010`, `eu2026` or `eu2004`), `name`
 - `status`: `presumed_harmful`, `possible_dominance`, `warrants_scrutiny`, `no_presumption`,
-  `unlikely_concerns` or `no_indicator` (no indicator of absence of concerns, EU 2026)
+  `unlikely_concerns`, `no_indicator` (no indicator of absence of concerns, EU 2026) or
+  `depends_on_others`, if the readings at `hhi_post` and `hhi_post_upper_bound` differ
+- `status_at_lower_bound`, `status_at_upper_bound`: these two readings
 - `summary`, `citation`: reason for the reading, and where the guideline states it
 
 ### outcome

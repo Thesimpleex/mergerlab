@@ -6,13 +6,14 @@ from helpers import random_logit_market
 from mergerlab.demand import (
     Logit,
     NestedLogit,
+    TwoLevelCES,
     calibrate_ces,
     calibrate_linear,
     calibrate_logit,
     calibrate_nested_logit,
     calibrate_pcaids,
 )
-from mergerlab.errors import CalibrationError
+from mergerlab.errors import CalibrationError, EquilibriumNotFound
 from mergerlab.market import Market
 from mergerlab.metrics import (
     cmcr_from_demand,
@@ -33,6 +34,8 @@ from mergerlab.metrics import (
     synergy_amounts,
     upp,
 )
+from mergerlab.quick import quick_case
+from mergerlab.simulate import calibrate
 from mergerlab.supply import scaled_residual, solve_bertrand
 from mergerlab.units import Diversion, DiversionBasis, Margins, Ownership, Shares
 
@@ -564,3 +567,29 @@ def test_synergy_amounts():
     assert total == pytest.approx(float(np.sum(cm.level[:2] * q[:2])), rel=1e-14)
     with pytest.raises(ValueError, match="one entry per product"):
         synergy_amounts(cm, [1.0])
+
+
+def test_hypothetical_monopolist_of_a_whole_market_passes_without_bound():
+    """CES with a market elasticity of -1: revenue is constant, so profit rises with every price."""
+    demand = TwoLevelCES(np.array([0.5, 0.3, 0.2]), 3.0, -1.0, 1.0, np.ones(3))
+    p, costs = np.ones(3), np.array([0.6, 0.65, 0.65])
+    res = hypothetical_monopolist_test(demand, p, costs, [0, 1, 2], merging=[1, 2])
+    assert (res.status, res.passes) == ("unbounded", True)
+    assert np.all(np.isinf(res.price_increase)) and res.max_increase == np.inf
+    assert res.ssnip_profitable and res.actual_loss == pytest.approx(1 - 1 / 1.05, rel=1e-12)
+    # without one of the products the test has an ordinary answer
+    part = hypothetical_monopolist_test(demand, p, costs, [1, 2], merging=[1, 2])
+    assert part.status == "ok" and np.isfinite(part.max_increase)
+
+
+def test_hypothetical_monopolist_without_a_solution_is_not_determined():
+    """Linear demand: joint pricing of a large and a small product withdraws the small one."""
+    case = quick_case([80, 4, 16], [1, 2], 60, outside_share=10).case
+    spec = next(s for s in case.models if s.kind == "linear")
+    cal = calibrate(spec, case.market)
+    args = (cal.demand, case.market.prices, cal.costs, [0, 1])
+    with pytest.raises(EquilibriumNotFound, match="corner solution"):
+        hypothetical_monopolist_test(*args)
+    res = hypothetical_monopolist_test(*args, strict=False)
+    assert (res.status, res.passes) == ("corner_solution", None)
+    assert "withdraw a product" in res.message and np.isnan(res.max_increase)

@@ -23,10 +23,10 @@ from .formatting import (
 )
 from .quick import QuickCase
 from .remedies import RemedyReport
-from .screens import Concentration, GuidelineResult
+from .screens import READINGS, Concentration, GuidelineResult
 from .sensitivity import SensitivityEnd, SensitivityReport, SensitivityRow
 from .simulate import MODEL_LABELS
-from .summary import Summary, elasticity_sentence, summarize
+from .summary import Summary, elasticity_sentence, far_from_data, fixed_others, summarize
 from .supply import DEFAULT_GATE
 
 _MIN_PIPED_WIDTH = 120
@@ -41,6 +41,7 @@ STATUS_STYLE = {
     "unlikely_concerns": ("green", "unlikely"),
     "no_presumption": ("default", "no presumption"),
     "no_indicator": ("yellow", "no all-clear"),
+    "depends_on_others": ("yellow", "depends on other sellers"),
 }
 _WIDER = "a wider terminal or --json shows them."
 
@@ -106,6 +107,21 @@ def screens_table(
         colour, word = STATUS_STYLE[r.status]
         table.add_row(r.name, Text(word, style=colour), Text(r.reference, style="dim"))
     console.print(table)
+    if not conc.others:
+        return
+    lower, upper = points(conc.hhi_post), points(conc.hhi_post_upper)
+    console.print(
+        Text(
+            f"The sizes of the other sellers ({conc.others:.1%}) are unknown, so the HHI level is "
+            f"a lower bound: {lower} after the merger if they are many and small, {upper} if they "
+            "are one firm.",
+            style="dim",
+        )
+    )
+    for r in results:
+        if r.bounds is not None:
+            low, high = (READINGS[b] for b in r.bounds)
+            console.print(Text(f"{r.name}: {low} at {lower}, {high} at {upper}.", style="dim"))
 
 
 def _screens_remark(case: Case) -> str:
@@ -165,6 +181,9 @@ def _answer(console: Console, an: Analysis, s: Summary) -> None:
             " on average." if low < 1 and s.cmcr_range[1] < 1 else ".",
         )
     )
+    warning = far_from_data(s)
+    if warning:
+        console.print(Text(warning, style="yellow"))
     console.print()
 
 
@@ -218,6 +237,9 @@ def _effects_table(console: Console, an: Analysis, s: Summary, notes: bool = Tru
     elasticities = elasticity_sentence(an, s.rows)
     if elasticities:
         console.print(Text(elasticities, style="dim"))
+    others = fixed_others(an)
+    if others and notes:
+        console.print(Text(others, style="dim"))
 
 
 _FORM, _PARTIES, _PRICES, _SAVINGS = ("form",), ("party",), ("average", "band"), ("saving",)
@@ -300,12 +322,20 @@ def _footer(console: Console, an: Analysis, s: Summary) -> None:
     if hm_rows and an.case.hm_products is not None:
         names = ", ".join(an.case.market.labels[i] for i in an.case.hm_products)
         passes = sum(1 for r in hm_rows if r.hm and r.hm.passes)
+        free = [r.label for r in hm_rows if r.hm and r.hm.status == "unbounded"]
+        unknown = [r.label for r in hm_rows if r.hm and r.hm.passes is None]
         console.print(
             Text.assemble(
                 ("Hypothetical monopolist  ", "bold"),
                 (
                     f"{{{names}}}: {passes} of {len(hm_rows)} demand forms pass the "
-                    f"{pct(an.case.ssnip, 0, signed=False)} SSNIP test",
+                    f"{pct(an.case.ssnip, 0, signed=False)} SSNIP test"
+                    + (
+                        f"; prices would rise without bound under {join_names(free)}"
+                        if free
+                        else ""
+                    )
+                    + (f"; not determined for {join_names(unknown)}" if unknown else ""),
                     "dim",
                 ),
             )

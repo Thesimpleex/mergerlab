@@ -37,6 +37,11 @@ class ModelRow:
     hm: HMTest | None = None
     cmcr: tuple[float, ...] = ()
     market_elasticity: float | None = None
+    meets_market_elasticity: bool | None = None
+
+
+FAR_FROM_DATA = 0.5
+"""Average price increase from which a result is marked as far outside the calibrated range."""
 
 
 @dataclass(frozen=True)
@@ -79,6 +84,7 @@ def _row(an: Analysis, o: ModelOutcome) -> ModelRow:
             band=band,
             cmcr_band=cmcr_band,
             market_elasticity=o.implied_market_elasticity,
+            meets_market_elasticity=o.meets_market_elasticity,
         )
     outsiders = [i for i in range(len(o.price_change)) if i not in idx]
     harm_share = (
@@ -108,6 +114,27 @@ def _row(an: Analysis, o: ModelOutcome) -> ModelRow:
         an.hypothetical_monopolist.get(kind),
         tuple(float(o.cmcr.relative[i]) for i in idx),
         o.implied_market_elasticity,
+        o.meets_market_elasticity,
+    )
+
+
+def far_from_data(s: Summary) -> str | None:
+    """A warning if a predicted price increase is far beyond the prices used for calibration."""
+    if s.point_range is None or s.point_range[1] <= FAR_FROM_DATA:
+        return None
+    return (
+        f"Increases above {FAR_FROM_DATA:.0%} lie far outside the range of prices for which the "
+        "demand forms are calibrated: read them as very large, not as a forecast."
+    )
+
+
+def fixed_others(an: Analysis) -> str | None:
+    """The direction in which sellers with fixed prices move the result, if there are any."""
+    if an.case.market.shares.others is None:
+        return None
+    return (
+        "Other sellers keep their prices, which understates the price effect: if they raised "
+        "them as well, prices would rise further."
     )
 
 
@@ -121,13 +148,21 @@ def elasticity_sentence(an: Analysis, rows: list[ModelRow]) -> str | None:
     what = "the units all listed products sell if their prices rise together by 1%" + (
         " while other sellers keep theirs" if others else ""
     )
+    if any(r.meets_market_elasticity is False for r in rows):
+        values = ", ".join(f"{k} {v:.2f}" for k, v in found)
+        return (
+            f"Market elasticity{' of the listed products alone' if others else ''}: {values}. "
+            "Linear demand fits every stated margin, so its market elasticity differs from the "
+            f"stated {market.market_elasticity:.4g}."
+        )
     if market.market_elasticity is not None:
         text = f"Market elasticity: {market.market_elasticity:.4g} under every demand form"
         if not others:
             return text + "."
-        values = [f"{v:.2f}" for _, v in found]
-        same = len(set(values)) == 1
-        shown = values[0] if same else ", ".join(f"{k} {v:.2f}" for k, v in found)
+        distinct = {f"{v:.2f}" for _, v in found}
+        shown = (
+            distinct.pop() if len(distinct) == 1 else ", ".join(f"{k} {v:.2f}" for k, v in found)
+        )
         return f"{text}, other sellers included. For the listed products alone: {shown}."
     shown = ", ".join(f"{k} {v:.2f}" for k, v in found)
     return f"Implied market elasticity: {shown} (change in % of {what})."

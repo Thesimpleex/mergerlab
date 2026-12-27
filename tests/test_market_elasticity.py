@@ -18,6 +18,7 @@ from mergerlab import (
     Shares,
     TwoLevelCES,
     implied_outside_share,
+    quick_case,
     simulate_merger,
 )
 from mergerlab.metrics import aggregate_elasticity
@@ -386,3 +387,82 @@ def test_shares_keep_other_sellers_and_the_outside_good_apart():
     assert r.others == pytest.approx(0.2)
     with pytest.raises(ValueError, match="other sellers"):
         Shares.within([0.5, 0.3], "quantity", 0.1)
+
+
+# --------------------------------------------------------- several margins, other sellers
+
+
+def three_margins(others=0.0, margins=(0.20, 0.45, 0.30)):
+    shares = np.array([0.40, 0.35, 0.25]) * (1 - others)
+    return Market.build(
+        [1.0] * 3,
+        Shares.within(shares, "revenue", others or None),
+        Margins.lerner(list(margins)),
+        ["A", "B", "C"],
+        market_elasticity=-1.0,
+    )
+
+
+@pytest.mark.parametrize("others", [0.0, 0.1])
+def test_linear_demand_with_several_margins_misses_the_market_elasticity(others):
+    market = three_margins(others)
+    result = simulate_merger(market, market.ownership.merged(["B", "C"]), SPECS)
+    meets = {o.spec.kind: o.meets_market_elasticity for o in result.outcomes}
+    assert meets == {"logit": True, "ces": True, "pcaids": True, "linear": False}
+    if others == 0.0:
+        # by hand: own slopes -s / m, diversion of a logit with the outside share it implies
+        s0 = implied_outside_share(market)
+        s, m = np.array([0.40, 0.35, 0.25]), np.array([0.20, 0.45, 0.30])
+        d = (1 - s0) * s[None, :] / (1 - (1 - s0) * s[:, None])
+        np.fill_diagonal(d, -1.0)
+        expected = float((s / m) @ d.sum(axis=1))
+        linear = next(o for o in result.outcomes if o.spec.kind == "linear")
+        assert linear.implied_market_elasticity == pytest.approx(expected, rel=1e-10)
+        assert expected == pytest.approx(-1.158, abs=5e-4)
+    one = three_margins(others, (np.nan, 0.45, np.nan))
+    specs = [ModelSpec("linear", fill_margins_from="logit")]
+    (o,) = simulate_merger(one, one.ownership.merged(["B", "C"]), specs).outcomes
+    assert o.meets_market_elasticity is True
+    known = Market.build(
+        [1.0] * 3,
+        Shares.total([0.4, 0.3, 0.2], "revenue"),
+        Margins.lerner([0.3, np.nan, np.nan]),
+        ["A", "B", "C"],
+        outside_price=1.0,
+    )
+    (o,) = simulate_merger(known, known.ownership.merged(["B", "C"]), specs).outcomes
+    assert o.meets_market_elasticity is None
+
+
+@pytest.mark.parametrize("rest", [[45], [25, 20], [15, 15, 15]])
+def test_fixed_prices_of_other_sellers_understate_the_price_effect(rest):
+    effects = []
+    for shares in ([30, 25], [30, 25, *rest]):
+        case = quick_case(shares, [1, 2], 40).case
+        r = simulate_merger(case.market, case.post, case.models)
+        effects.append([r.party_price_change(o) for o in r.outcomes])
+    assert all(fixed < listed for fixed, listed in zip(*effects, strict=True))
+
+
+@pytest.mark.parametrize("elasticity", [-1.0, -0.7, -0.4])
+@pytest.mark.parametrize("kind", ["ces", "pcaids"])
+def test_a_monopoly_in_an_inelastic_market_has_prices_without_bound(kind, elasticity):
+    case = quick_case([60, 40], [1, 2], 40, market_elasticity=elasticity).case
+    spec = next(s for s in case.models if s.kind == kind)
+    r = simulate_merger(case.market, case.post, [spec])
+    assert r.outcomes[0].status == "solver_failed"
+    assert "prices rise without bound" in r.outcomes[0].message
+    # the monopolist's profit does rise with every common increase
+    demand, costs = r.outcomes[0].calibration.demand, r.outcomes[0].calibration.costs
+    profit = [(t - costs) @ demand.quantities(np.full(2, t)) for t in (1.0, 10.0, 1e3, 1e5)]
+    assert np.all(np.diff(profit) > 0)
+
+
+def test_an_elastic_market_keeps_the_monopoly_price_finite():
+    case = quick_case([60, 40], [1, 2], 40, market_elasticity=-1.5).case
+    r = simulate_merger(case.market, case.post, case.models)
+    assert all(o.ok for o in r.outcomes)
+    ces = next(o for o in r.outcomes if o.spec.kind == "ces")
+    # Lerner condition of a monopolist: the margin of the index is 1 / 1.5
+    index_margin = 1 - (ces.calibration.costs / ces.prices_post)
+    assert np.all(index_margin > 0.6) and np.all(index_margin < 0.73)

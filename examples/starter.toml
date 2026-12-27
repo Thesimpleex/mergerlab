@@ -19,7 +19,8 @@ disclaimer = "Hypothetical example. Model output, not legal, antitrust or invest
 share_basis = "revenue"      # "revenue" or "quantity": what the shares below are shares of
 revenue = 500.0              # annual sales of the listed products, in revenue_unit; optional
 outside_share = 0.20         # outside good: alternatives outside the market. If unknown, write
-                             # market_elasticity = -1.0 instead and let the shares sum to one
+                             # market_elasticity = -1.0 instead, let the shares sum to one and
+                             # remove outside_share_range (below) as well
 outside_price = 2.0          # its price; needed to convert between revenue and unit shares
 # other_sellers = 0.05       # sellers in the market that are not listed below, if any
 

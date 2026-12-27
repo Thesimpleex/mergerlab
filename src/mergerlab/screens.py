@@ -23,11 +23,19 @@ return ``presumed_harmful``: a combined share of 50% or more is reported as
 
 Measures are rounded to nine decimals before they are compared with a threshold, so that a
 share of 16% plus 14% does not exceed 30% through binary rounding.
+
+If part of the market belongs to sellers of unknown size, its HHI lies between two values: the
+one computed here, where each of them is negligible, and that plus the square of their joint
+share, where they are one firm. Every rule set is applied at both ends. If the readings differ
+the result is ``depends_on_others``. For a given change and combined share the readings only move
+from milder to stricter as the HHI rises, so equal readings at both ends hold in between as well.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import functools
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from typing import Literal
 
 import numpy as np
@@ -42,7 +50,18 @@ Status = Literal[
     "no_presumption",
     "possible_dominance",
     "no_indicator",
+    "depends_on_others",
 ]
+READINGS: dict[Status, str] = {
+    "presumed_harmful": "presumption triggered",
+    "possible_dominance": "may indicate dominance",
+    "warrants_scrutiny": "warrants scrutiny",
+    "unlikely_concerns": "concerns unlikely",
+    "no_presumption": "no presumption",
+    "no_indicator": "no indicator of absence of concerns",
+    "depends_on_others": "depends on the other sellers",
+}
+"""Every status in words."""
 ALL_RULESETS = ("us2023", "us2010", "eu2026", "eu2004")
 """Every rule set that can be selected."""
 RULESETS = ("us2023", "us2010", "eu2026")
@@ -51,7 +70,11 @@ RULESETS = ("us2023", "us2010", "eu2026")
 
 @dataclass(frozen=True)
 class Concentration:
-    """HHI statistics of a merger, in points on the 0 to 10,000 scale."""
+    """HHI statistics of a merger, in points on the 0 to 10,000 scale.
+
+    ``others`` is the share of sellers whose sizes are unknown. They add nothing to ``hhi_pre``
+    and ``hhi_post``, which are therefore lower bounds; the change is exact.
+    """
 
     hhi_pre: float
     hhi_post: float
@@ -59,11 +82,26 @@ class Concentration:
     merged_share: float
     n_firms_pre: int
     n_firms_post: int
+    others: float = 0.0
+
+    @property
+    def hhi_pre_upper(self) -> float:
+        """HHI before the merger if the sellers of unknown size are one firm."""
+        return self.hhi_pre + 1e4 * self.others**2
+
+    @property
+    def hhi_post_upper(self) -> float:
+        """HHI after the merger if the sellers of unknown size are one firm."""
+        return self.hhi_post + 1e4 * self.others**2
 
 
 @dataclass(frozen=True)
 class GuidelineResult:
-    """Outcome of one guideline rule set."""
+    """Outcome of one guideline rule set.
+
+    ``bounds`` holds the readings at the lowest and at the highest HHI that sellers of unknown
+    size allow, if the two differ; ``status`` is then ``depends_on_others``.
+    """
 
     ruleset: str
     name: str
@@ -71,6 +109,7 @@ class GuidelineResult:
     summary: str
     citation: str
     reference: str = ""
+    bounds: tuple[Status, Status] | None = None
 
 
 def hhi(shares: ArrayLike, ownership: Ownership | None = None) -> float:
@@ -114,14 +153,16 @@ def concentration(
     outside share stands for a fringe of small sellers. For shares without an outside good
     the two coincide.
     """
-    s: FloatArray = shares.values if outside == "atomistic" else shares.in_market().values
+    market = shares if outside == "atomistic" else shares.in_market()
+    s: FloatArray = market.values
     hhi_pre = hhi(s, pre)
     hhi_post = hhi(s, post)
     changed = pre.merging_products(post)
     merged = float(s[changed].sum()) if changed.any() else 0.0
     n_pre = round(float(np.sum(1.0 / pre.matrix.sum(axis=1))))
     n_post = round(float(np.sum(1.0 / post.matrix.sum(axis=1))))
-    return Concentration(hhi_pre, hhi_post, hhi_post - hhi_pre, merged, n_pre, n_post)
+    others = market.others or 0.0
+    return Concentration(hhi_pre, hhi_post, hhi_post - hhi_pre, merged, n_pre, n_post, others)
 
 
 def _compared(c: Concentration) -> tuple[float, float, float]:
@@ -129,7 +170,41 @@ def _compared(c: Concentration) -> tuple[float, float, float]:
     return round(c.hhi_post, 9), round(c.delta_hhi, 9), round(c.merged_share, 9)
 
 
-def screen_us2023(c: Concentration) -> GuidelineResult:
+def _at_both_ends(
+    rule: Callable[[Concentration, str], GuidelineResult],
+) -> Callable[[Concentration], GuidelineResult]:
+    """Apply a rule at the lowest and the highest HHI that sellers of unknown size allow.
+
+    ``rule`` takes the measures and the text that states the post-merger HHI.
+    """
+
+    @functools.wraps(rule)
+    def screen_at_both_ends(c: Concentration) -> GuidelineResult:
+        lower, upper = f"{c.hhi_post:,.0f}", f"{c.hhi_post_upper:,.0f}"
+        if lower == upper and rule(c, "").status == rule(_as_one_firm(c), "").status:
+            return rule(c, lower)
+        low, high = rule(c, f"of at least {lower}"), rule(_as_one_firm(c), f"of at most {upper}")
+        if low.status == high.status:
+            # the reasons for a mild reading must hold up to the highest HHI
+            return high if low.status in ("unlikely_concerns", "no_presumption") else low
+        return replace(
+            low,
+            status="depends_on_others",
+            summary=f"Depends on the other sellers, whose sizes are unknown: "
+            f"{READINGS[low.status]} at a post-merger HHI of {lower} (many small sellers), "
+            f"{READINGS[high.status]} at {upper} (one firm).",
+            bounds=(low.status, high.status),
+        )
+
+    return screen_at_both_ends
+
+
+def _as_one_firm(c: Concentration) -> Concentration:
+    return replace(c, hhi_pre=c.hhi_pre_upper, hhi_post=c.hhi_post_upper, others=0.0)
+
+
+@_at_both_ends
+def screen_us2023(c: Concentration, level: str) -> GuidelineResult:
     """2023 U.S. Merger Guidelines, Guideline 1 (section 2.1).
 
     Presumption if post-merger HHI exceeds 1,800 and the increase exceeds 100, or if the
@@ -145,7 +220,7 @@ def screen_us2023(c: Concentration) -> GuidelineResult:
         reasons = []
         if by_hhi:
             reasons.append(
-                f"post-merger HHI {c.hhi_post:,.0f} exceeds 1,800 and the increase "
+                f"post-merger HHI {level} exceeds 1,800 and the increase "
                 f"{c.delta_hhi:,.0f} exceeds 100"
             )
         if by_share:
@@ -166,14 +241,15 @@ def screen_us2023(c: Concentration) -> GuidelineResult:
         "U.S. Merger Guidelines 2023",
         "no_presumption",
         "Neither structural threshold is exceeded (post-merger HHI "
-        f"{c.hhi_post:,.0f}, increase {c.delta_hhi:,.0f}, merged share "
+        f"{level}, increase {c.delta_hhi:,.0f}, merged share "
         f"{c.merged_share:.1%}); this is not a safe harbour.",
         cite,
         ref,
     )
 
 
-def screen_us2010(c: Concentration) -> GuidelineResult:
+@_at_both_ends
+def screen_us2010(c: Concentration, level: str) -> GuidelineResult:
     """2010 U.S. Horizontal Merger Guidelines, section 5.3.
 
     Unconcentrated below 1,500, moderately concentrated 1,500 to 2,500, highly
@@ -199,7 +275,7 @@ def screen_us2010(c: Concentration) -> GuidelineResult:
             "us2010",
             name,
             "unlikely_concerns",
-            f"Post-merger HHI {c.hhi_post:,.0f} is below 1,500 (unconcentrated): unlikely "
+            f"Post-merger HHI {level} is below 1,500 (unconcentrated): unlikely "
             "to have adverse competitive effects.",
             cite,
             ref,
@@ -210,7 +286,7 @@ def screen_us2010(c: Concentration) -> GuidelineResult:
                 "us2010",
                 name,
                 "warrants_scrutiny",
-                f"Moderately concentrated (post-merger HHI {c.hhi_post:,.0f}) with an increase "
+                f"Moderately concentrated (post-merger HHI {level}) with an increase "
                 f"of {c.delta_hhi:,.0f} > 100: potentially raises significant competitive "
                 "concerns and often warrants scrutiny.",
                 cite,
@@ -220,7 +296,7 @@ def screen_us2010(c: Concentration) -> GuidelineResult:
             "us2010",
             name,
             "unlikely_concerns",
-            f"Moderately concentrated (post-merger HHI {c.hhi_post:,.0f}) with an increase of "
+            f"Moderately concentrated (post-merger HHI {level}) with an increase of "
             f"exactly {c.delta_hhi:,.0f}: neither below nor more than 100, so the guidelines' "
             "concern threshold for this band (more than 100) is not crossed.",
             cite,
@@ -231,7 +307,7 @@ def screen_us2010(c: Concentration) -> GuidelineResult:
             "us2010",
             name,
             "presumed_harmful",
-            f"Highly concentrated (post-merger HHI {c.hhi_post:,.0f}) with an increase of "
+            f"Highly concentrated (post-merger HHI {level}) with an increase of "
             f"{c.delta_hhi:,.0f} > 200: presumed likely to enhance market power (rebuttable).",
             cite,
             ref,
@@ -240,7 +316,7 @@ def screen_us2010(c: Concentration) -> GuidelineResult:
         "us2010",
         name,
         "warrants_scrutiny",
-        f"Highly concentrated (post-merger HHI {c.hhi_post:,.0f}) with an increase of "
+        f"Highly concentrated (post-merger HHI {level}) with an increase of "
         f"{c.delta_hhi:,.0f} between 100 and 200: potentially raises significant "
         "competitive concerns and often warrants scrutiny.",
         cite,
@@ -248,7 +324,8 @@ def screen_us2010(c: Concentration) -> GuidelineResult:
     )
 
 
-def screen_eu2004(c: Concentration) -> GuidelineResult:
+@_at_both_ends
+def screen_eu2004(c: Concentration, level: str) -> GuidelineResult:
     """EU Horizontal Merger Guidelines (2004), paragraphs 17 to 21.
 
     Indicators that concerns are unlikely: combined share not above 25% (paragraph 18),
@@ -277,15 +354,15 @@ def screen_eu2004(c: Concentration) -> GuidelineResult:
     if 0 < share <= 0.25:
         safe.append(f"combined share {c.merged_share:.1%} does not exceed 25% (paragraph 18)")
     if post < 1000:
-        safe.append(f"post-merger HHI {c.hhi_post:,.0f} is below 1,000 (paragraph 19)")
+        safe.append(f"post-merger HHI {level} is below 1,000 (paragraph 19)")
     elif post <= 2000 and delta < 250:
         safe.append(
-            f"post-merger HHI {c.hhi_post:,.0f} is between 1,000 and 2,000 with a delta of "
+            f"post-merger HHI {level} is between 1,000 and 2,000 with a delta of "
             f"{c.delta_hhi:,.0f} < 250 (paragraph 20)"
         )
     elif post > 2000 and delta < 150:
         safe.append(
-            f"post-merger HHI {c.hhi_post:,.0f} is above 2,000 with a delta of "
+            f"post-merger HHI {level} is above 2,000 with a delta of "
             f"{c.delta_hhi:,.0f} < 150 (paragraph 20)"
         )
     if safe:
@@ -307,14 +384,15 @@ def screen_eu2004(c: Concentration) -> GuidelineResult:
         name,
         "warrants_scrutiny",
         f"No HHI or share indicator of absence of concerns applies (post-merger HHI "
-        f"{c.hhi_post:,.0f}, delta {c.delta_hhi:,.0f}, combined share {c.merged_share:.1%}); "
+        f"{level}, delta {c.delta_hhi:,.0f}, combined share {c.merged_share:.1%}); "
         "further analysis needed." + extra,
         cite,
         ref,
     )
 
 
-def screen_eu2026(c: Concentration) -> GuidelineResult:
+@_at_both_ends
+def screen_eu2026(c: Concentration, level: str) -> GuidelineResult:
     """EU merger guidelines of 7 December 2026, C(2026) 8802 final.
 
     Paragraph 133 lists market structures "indicative that a merger between competitors does
@@ -353,10 +431,10 @@ def screen_eu2026(c: Concentration) -> GuidelineResult:
             f"{c.delta_hhi:,.0f} < 150 (point b)"
         )
     if post < 1000:
-        safe.append(f"post-merger HHI {c.hhi_post:,.0f} is below 1,000 (point c)")
+        safe.append(f"post-merger HHI {level} is below 1,000 (point c)")
     elif post <= 2000 and delta < 250:
         safe.append(
-            f"post-merger HHI {c.hhi_post:,.0f} is between 1,000 and 2,000 with a delta of "
+            f"post-merger HHI {level} is between 1,000 and 2,000 with a delta of "
             f"{c.delta_hhi:,.0f} < 250 (point d)"
         )
     if safe:
@@ -386,7 +464,7 @@ def screen_eu2026(c: Concentration) -> GuidelineResult:
         "eu2026",
         name,
         "no_indicator",
-        f"None of the structures of paragraph 133 applies (post-merger HHI {c.hhi_post:,.0f}, "
+        f"None of the structures of paragraph 133 applies (post-merger HHI {level}, "
         f"delta {c.delta_hhi:,.0f}, combined share {c.merged_share:.1%}): no indicator of absence "
         "of concerns, and no presumption of harm." + extra,
         cite,

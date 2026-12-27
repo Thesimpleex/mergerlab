@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from .errors import EquilibriumNotFound, did_you_mean
+from .errors import did_you_mean
 from .formatting import join_names
 from .market import Market
 from .metrics import HMTest, hypothetical_monopolist_test
@@ -709,15 +709,13 @@ def analyze(case: Case, draws: int | None = None, seed: int | None = None) -> An
     if case.hm_products is not None:
         for o in sim.outcomes:
             if o.ok and o.calibration is not None:
-                try:
-                    hm[o.spec.kind] = hypothetical_monopolist_test(
-                        o.calibration.demand,
-                        case.market.prices,
-                        o.calibration.costs,
-                        np.asarray(case.hm_products),
-                        ssnip=case.ssnip,
-                        merging=sim.parties,
-                    )
-                except EquilibriumNotFound:
-                    continue
+                hm[o.spec.kind] = hypothetical_monopolist_test(
+                    o.calibration.demand,
+                    case.market.prices,
+                    o.calibration.costs,
+                    np.asarray(case.hm_products),
+                    ssnip=case.ssnip,
+                    merging=sim.parties,
+                    strict=False,
+                )
     return Analysis(case, sim, mc, hm)

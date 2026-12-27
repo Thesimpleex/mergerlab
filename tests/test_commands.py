@@ -411,3 +411,138 @@ def test_a_product_that_would_be_withdrawn_is_named(run):
     code, out, _ = run("quick --shares 80 4 16 --merge 1 2 --margin 60 --outside-share 10")
     assert code == 0
     assert "Linear: corner solution. Firm 2 would be withdrawn from sale" in " ".join(out.split())
+
+
+# ----------------------------------------------------- readings that depend on unknown sizes
+
+
+def test_screen_gives_no_all_clear_if_the_other_sellers_decide(run):
+    code, out, _ = run("screen --shares 20 10 --merge 1 2")
+    text = " ".join(out.split())
+    assert code == 0 and text.count("depends on other sellers") == 3
+    assert "900 after the merger if they are many and small, 5,800 if they are one firm" in text
+    assert "no presumption at 900, presumption triggered at 5,800" in text
+    d = json.loads(run("screen --shares 20 10 --merge 1 2 --json")[1])
+    assert d["concentration"]["hhi_post"] == pytest.approx(900)
+    assert d["concentration"]["hhi_post_upper_bound"] == pytest.approx(5800)
+    us = d["screens"][0]
+    assert us["status"] == "depends_on_others"
+    assert us["status_at_lower_bound"] == "no_presumption"
+    assert us["status_at_upper_bound"] == "presumed_harmful"
+    full = json.loads(run("screen --shares 40 35 25 --merge 1 2 --json")[1])
+    assert full["concentration"]["hhi_post_upper_bound"] == full["concentration"]["hhi_post"]
+    assert {s["status_at_upper_bound"] == s["status"] for s in full["screens"]} == {True}
+
+
+def test_simulate_and_demo_state_what_other_sellers_do_to_the_result(run):
+    out = " ".join(run("demo --draws 0")[1].split())
+    assert "Other sellers keep their prices, which understates the price effect" in out
+    assert "5,301 after the merger if they are many and small, 5,306 if they are one firm" in out
+    out = " ".join(run("quick --shares 30 25 --merge 1 2 --margin 40")[1].split())
+    assert "keep their prices, which understates the price effect" in out
+
+
+MARGINS = """
+[market]
+market_elasticity = -1.0
+[[products]]
+name = "A"
+share = 0.40
+margin = 0.20
+[[products]]
+name = "B"
+share = 0.35
+margin = 0.45
+[[products]]
+name = "C"
+share = 0.25
+margin = 0.30
+[merger]
+parties = ["B", "C"]
+[models]
+include = ["logit", "ces", "linear", "pcaids"]
+[models.pcaids]
+product = "B"
+[hypothetical_monopolist]
+products = ["A", "B", "C"]
+"""
+
+
+def test_market_elasticity_is_listed_by_form_where_linear_demand_misses_it(run):
+    Path("m.toml").write_text(MARGINS, encoding="utf-8")
+    out = " ".join(run("simulate m.toml --draws 0 --report m.html")[1].split())
+    assert "Market elasticity: Logit -1.00, CES -1.00, Linear -1.16, PCAIDS -1.00." in out
+    assert "under every demand form" not in out
+    html = " ".join(Path("m.html").read_text(encoding="utf-8").split())
+    assert "and, except for linear demand, to the same market elasticity" in html
+
+
+def test_monopolist_test_keeps_every_demand_form(run):
+    Path("m.toml").write_text(MARGINS, encoding="utf-8")
+    out = " ".join(run("simulate m.toml --draws 0 --report m.html")[1].split())
+    assert "3 of 4 demand forms pass the 5% SSNIP test" in out
+    assert "without bound under CES and PCAIDS; not determined for Linear" in out
+    html = " ".join(Path("m.html").read_text(encoding="utf-8").split())
+    assert "Three of four demand forms support A, B and C as a relevant market" in html
+    assert html.count("without bound</td>") == 2 and "Not determined" in html
+    d = json.loads(run("simulate m.toml --draws 0 --json")[1])
+    tests = {f["kind"]: f["hypothetical_monopolist"] for f in d["forms"]}
+    assert all(t is not None for t in tests.values())
+    for kind in ("ces", "pcaids"):
+        assert tests[kind]["passes"] is True and tests[kind]["status"] == "unbounded"
+        assert tests[kind]["max_price_increase"] == "unbounded" and tests[kind]["message"]
+    assert tests["linear"]["passes"] is None and tests["linear"]["status"] == "corner_solution"
+    assert tests["logit"]["status"] == "ok" and tests["logit"]["message"] is None
+
+
+def test_unequal_prices_explain_the_two_pairs_of_savings(run):
+    line = "quick --shares 30 25 25 20 --merge 1 2 --margin 40"
+    note = "Logit and linear demand apply this to units, CES and PCAIDS to sales."
+    assert note not in " ".join(run(line)[1].split())
+    assert note in " ".join(run(f"{line} --prices 1 2.5 0.6 1.4")[1].split())
+    d = json.loads(run(f"{line} --prices 1 2.5 0.6 1.4 --json")[1])
+    cmcr = {f["kind"]: f["cmcr_average"] for f in d["forms"]}
+    assert cmcr["logit"] == pytest.approx(cmcr["linear"]) != pytest.approx(cmcr["ces"], rel=0.1)
+    assert cmcr["ces"] == pytest.approx(cmcr["pcaids"])
+
+
+def test_results_far_from_the_data_carry_a_warning(run):
+    warning = "Increases above 50% lie far outside the range of prices"
+    assert warning in " ".join(run("quick --shares 50 48 --merge 1 2 --margin 40")[1].split())
+    assert warning not in " ".join(run(QUICK)[1].split())
+    run("quick --shares 50 48 --merge 1 2 --margin 40 --save near.toml")
+    run("simulate near.toml --draws 0 --report near.html")
+    assert warning in " ".join(Path("near.html").read_text(encoding="utf-8").split())
+
+
+def test_a_case_file_of_the_first_release_points_to_the_new_key(run):
+    """PCAIDS leaves an outside share out of the market; the screens count it as sellers."""
+    run("init heinz.toml --template heinz")
+    text = Path("heinz.toml").read_text(encoding="utf-8")
+    old = text.replace("other_sellers_price", "outside_price").replace(
+        "other_sellers = ", "outside_share = "
+    )
+    Path("old.toml").write_text(old, encoding="utf-8")
+    hint = "if it stands for sellers in the market, state it as other_sellers"
+    before = " ".join(run("simulate old.toml --draws 0")[1].split())
+    after = " ".join(run("simulate heinz.toml --draws 0")[1].split())
+    assert hint in before and hint not in after
+    assert "HHI 4,765 -> 5,301" in before and "HHI 4,765 -> 5,301" in after
+    assert "PCAIDS +4.1% +4.4% +4.2%" in before and "PCAIDS +3.9% +4.2% +4.0%" in after
+
+
+def test_the_starter_file_can_be_switched_to_a_market_elasticity_as_its_comment_says(run):
+    run("init s.toml")
+    text = Path("s.toml").read_text(encoding="utf-8")
+    text = text.replace("outside_share = 0.20 ", "market_elasticity = -1.0 ")
+    for old, new in (("0.22", "0.27"), ("0.18", "0.22"), ("0.25", "0.31"), ("0.15", "0.20")):
+        assert text.count(f"\nshare = {old}") == 1
+        text = text.replace(f"\nshare = {old}", f"\nshare = {new}")
+    Path("s.toml").write_text(text, encoding="utf-8")
+    code, _, err = run("simulate s.toml --draws 5")
+    assert code == 2 and "outside_share_range" in err
+    text = re.sub(r"\noutside_share_range = .*", "", text)
+    Path("s.toml").write_text(text, encoding="utf-8")
+    code, out, err = run("simulate s.toml --draws 5")
+    assert code == 0, err
+    assert "Market elasticity: -1 under every demand form." in out

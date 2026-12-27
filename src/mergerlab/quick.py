@@ -6,7 +6,8 @@ ways:
 
 * The **market elasticity** (default -1). Every demand form is calibrated to it: logit and linear
   demand through the outside share it implies, CES and PCAIDS directly. The forms then share
-  prices, shares, margin and market elasticity, and the spread between them is the demand form.
+  prices, shares, margin and market elasticity, and at equal prices the spread between them is
+  the demand form.
 * An **outside share**, stated explicitly. Logit, CES and linear demand are calibrated to it, and
   each implies its own market elasticity; PCAIDS keeps the market elasticity.
 
@@ -224,7 +225,13 @@ def quick_case(
         (
             "Switching",
             "customers who leave a firm spread over the others in proportion to market shares; no "
-            "firm is a closer rival than its share suggests",
+            "firm is a closer rival than its share suggests"
+            + (
+                ""
+                if same_price
+                else ". Logit and linear demand apply this to units, CES and PCAIDS to sales. With "
+                "different prices the CMCR therefore differs between the two pairs"
+            ),
         )
     )
     if others:
@@ -234,8 +241,9 @@ def quick_case(
                 f"{100 - total:.4g}% of the market is not covered by the shares. These sellers "
                 "keep their prices"
                 + ("" if same_price else ", assumed to be the average price per unit")
-                + ". Their sizes are unknown, so the HHI level is a lower bound; its change is not "
-                "affected",
+                + ", which understates the price effect: if they raised them as well, prices would "
+                "rise further. Their sizes are unknown, so the HHI level is a lower bound; its "
+                "change is not affected",
             )
         )
     if abs(total - 100) > 1e-9 and listed_all:

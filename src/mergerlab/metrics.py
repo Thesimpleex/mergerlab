@@ -8,6 +8,8 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .demand.base import Demand
+from .demand.linear import Linear
+from .errors import EquilibriumNotFound
 from .supply import _omega, foc, solve_bertrand
 from .units import Diversion, DiversionBasis, FloatArray, Margins, Ownership, check_prices
 
@@ -329,20 +331,34 @@ class _Restricted(Demand):
     def is_valid(self, p: FloatArray) -> bool:
         return self.base.is_valid(self._embed(np.asarray(p)))
 
+    def withdrawn_products(self, costs: FloatArray, omega: FloatArray) -> tuple[int, ...]:
+        if not isinstance(self.base, Linear):
+            return ()
+        zero = np.zeros(self.idx.size)
+        subset = Linear(self.quantities(zero), self.jacobian(zero), self.fixed[self.idx])
+        return subset.withdrawn_products(costs, omega)
+
 
 @dataclass(frozen=True)
 class HMTest:
-    """Hypothetical monopolist test for a candidate market."""
+    """Hypothetical monopolist test for a candidate market.
+
+    ``status`` is ``"ok"``; ``"unbounded"`` if the monopolist's profit rises with its prices
+    without limit, which passes the test (the increases are infinite); or the reason why no
+    profit-maximising prices were found, with ``passes`` None and a ``message``.
+    """
 
     products: tuple[int, ...]
     ssnip: float
     price_increase: FloatArray
-    passes: bool
+    passes: bool | None
     ssnip_profitable: bool
     critical_loss: float
     actual_loss: float
     max_increase: float
     merging: tuple[int, ...] | None = None
+    status: str = "ok"
+    message: str | None = None
 
 
 def critical_loss(ssnip: float, lerner_margin: float) -> float:
@@ -363,6 +379,7 @@ def hypothetical_monopolist_test(
     rivals: str = "fixed",
     ownership: Ownership | None = None,
     merging: ArrayLike | None = None,
+    strict: bool = True,
 ) -> HMTest:
     """Hypothetical monopolist test by simulation.
 
@@ -381,6 +398,11 @@ def hypothetical_monopolist_test(
     Also reported: whether a uniform SSNIP is profitable, and the critical-loss shortcut
     ``t / (t + m)`` with the revenue-weighted margin against the revenue-weighted unit
     loss from the uniform SSNIP (exact for equal margins).
+
+    If the monopolist's profit rises with its prices without limit, the test is passed
+    (``status="unbounded"``). If there are no profit-maximising prices for another reason,
+    :class:`EquilibriumNotFound` is raised, or with ``strict=False`` a result returned whose
+    ``passes`` is None.
     """
     idx = np.unique(np.asarray(products, dtype=int))
     n = p.size
@@ -397,17 +419,33 @@ def hypothetical_monopolist_test(
         counted = np.isin(idx, parties)
         if not counted.any():
             raise ValueError("the candidate market must contain a product of a merging firm")
-    if rivals == "fixed":
-        sub = _Restricted(demand, idx, p)
-        eq = solve_bertrand(sub, costs[idx], np.ones((idx.size, idx.size)), p[idx])
-        p_new = p.copy()
-        p_new[idx] = eq.prices
-    else:
-        omega = np.eye(n) if ownership is None else ownership.matrix.copy()
-        omega[np.ix_(idx, idx)] = 1.0
-        eq = solve_bertrand(demand, costs, omega, p)
-        p_new = eq.prices
-    increase = p_new[idx] / p[idx] - 1.0
+    status, message, passes = "ok", None, None
+    try:
+        if rivals == "fixed":
+            sub = _Restricted(demand, idx, p)
+            eq = solve_bertrand(sub, costs[idx], np.ones((idx.size, idx.size)), p[idx])
+            increase = eq.prices / p[idx] - 1.0
+        else:
+            omega = np.eye(n) if ownership is None else ownership.matrix.copy()
+            omega[np.ix_(idx, idx)] = 1.0
+            increase = solve_bertrand(demand, costs, omega, p).prices[idx] / p[idx] - 1.0
+        passes = bool(increase[counted].max() >= ssnip - 1e-12)
+    except EquilibriumNotFound as exc:
+        if exc.diagnostics.get("unbounded"):
+            status, passes = "unbounded", True
+        elif strict:
+            raise
+        elif exc.diagnostics.get("withdrawn"):
+            status = "corner_solution"
+        else:
+            status = "solver_failed"
+        message = (
+            "the monopolist would withdraw a product from sale, and prices after a withdrawal are "
+            "not computed"
+            if status == "corner_solution"
+            else str(exc)
+        )
+        increase = np.full(idx.size, np.inf if passes else np.nan)
     q0 = demand.quantities(p)
     p_s = p.copy()
     p_s[idx] = p[idx] * (1.0 + ssnip)
@@ -421,12 +459,14 @@ def hypothetical_monopolist_test(
         tuple(int(i) for i in idx),
         ssnip,
         increase,
-        bool(increase[counted].max() >= ssnip - 1e-12),
+        passes,
         profit1 > profit0,
         critical_loss(ssnip, margin),
         loss,
         float(increase[counted].max()),
         parties,
+        status,
+        message,
     )
 
 

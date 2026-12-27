@@ -104,6 +104,8 @@ def _concentration(c: Concentration) -> dict[str, Any]:
     return {
         "hhi_pre": c.hhi_pre,
         "hhi_post": c.hhi_post,
+        "hhi_pre_upper_bound": c.hhi_pre_upper,
+        "hhi_post_upper_bound": c.hhi_post_upper,
         "delta_hhi": c.delta_hhi,
         "merged_share": c.merged_share,
         "firms_pre": c.n_firms_pre,
@@ -117,6 +119,8 @@ def _screens(results: Iterable[GuidelineResult]) -> list[dict[str, Any]]:
             "ruleset": r.ruleset,
             "name": r.name,
             "status": r.status,
+            "status_at_lower_bound": r.bounds[0] if r.bounds else r.status,
+            "status_at_upper_bound": r.bounds[1] if r.bounds else r.status,
             "summary": r.summary,
             "citation": r.citation,
         }
@@ -184,7 +188,14 @@ def _simulation(an: Analysis, s: Summary) -> dict[str, Any]:
                 "monte_carlo": None if mc is None else mc.counts(r.kind),
                 "hypothetical_monopolist": None
                 if r.hm is None
-                else {"passes": r.hm.passes, "max_price_increase": r.hm.max_increase},
+                else {
+                    "status": r.hm.status,
+                    "message": r.hm.message,
+                    "passes": r.hm.passes,
+                    "max_price_increase": "unbounded"
+                    if r.hm.status == "unbounded"
+                    else r.hm.max_increase,
+                },
                 "notes": list(r.notes),
             }
         )
