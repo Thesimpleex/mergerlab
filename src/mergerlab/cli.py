@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import codecs
 import os
+import re
 import sys
 from collections.abc import Callable, Sequence
 from importlib import resources
@@ -15,8 +17,9 @@ from rich.text import Text
 
 from . import __version__
 from .case import Analysis, Case, CaseError, analyze, load_case
-from .errors import did_you_mean
-from .screens import RULESETS, concentration, screen
+from .errors import InputError, did_you_mean
+from .quick import ROUNDING, check_shares
+from .screens import ALL_RULESETS, RULESETS, concentration, screen
 from .terminal import (
     make_console,
     render_analysis,
@@ -36,6 +39,38 @@ TEMPLATES = {
     "heinz": "heinz_beech_nut.toml",
 }
 EXIT_NO_RESULT, EXIT_BAD_INPUT = 1, 2
+
+_PLAIN = {
+    "\u25cf": "o",
+    "\u2501": "=",
+    "\u2500": "-",
+    "\u250a": ":",
+    "\u00d7": "x",
+    "\u00b7": "-",
+    "\u20ac": "EUR ",
+    "\u00a3": "GBP ",
+}
+
+
+def _plain_text(exc: UnicodeError) -> tuple[str, int]:
+    """Stand-ins for characters that the encoding of a stream does not have."""
+    if not isinstance(exc, UnicodeEncodeError):
+        raise exc
+    return "".join(_PLAIN.get(c, "?") for c in exc.object[exc.start : exc.end]), exc.end
+
+
+codecs.register_error("mergerlab", _plain_text)
+
+
+def _is_utf(stream: Any) -> bool:
+    return (getattr(stream, "encoding", None) or "utf-8").lower().startswith("utf")
+
+
+def _tolerate_encodings() -> None:
+    """Print stand-ins instead of failing where a stream cannot show a character."""
+    for stream in (sys.stdout, sys.stderr):
+        if not _is_utf(stream) and hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="mergerlab")
 
 
 def bundled_case_text(template: str) -> str:
@@ -108,6 +143,20 @@ def _write_new(path: Path, text: str, force: bool) -> None:
         ) from None
 
 
+def _check_targets(args: argparse.Namespace, *flags: str) -> None:
+    """Check every output path of a command and refuse to write two results to one file."""
+    seen: dict[Path, str] = {}
+    for flag in flags:
+        path = _json_path(args) if flag == "json" else getattr(args, flag)
+        if path is None:
+            continue
+        if flag != "save":
+            _check_target(path, f"--{flag}")
+        other = seen.setdefault(path.resolve(), flag)
+        if other != flag:
+            raise CaseError(f"--{other} and --{flag} both write to {path}; use two file names")
+
+
 def _json_path(args: argparse.Namespace) -> Path | None:
     """Target of ``--json`` if it is a file."""
     return None if args.json in (None, "-") else Path(args.json)
@@ -124,8 +173,8 @@ def _emit(
         return
     from .jsonout import dumps
 
-    text = dumps(document())
     target = _json_path(args)
+    text = dumps(document(), ascii_only=target is None and not _is_utf(sys.stdout))
     if target is None:
         sys.stdout.write(text + "\n")
         return
@@ -143,8 +192,9 @@ def _simulate(args: argparse.Namespace, case: Case, after: str = "") -> int:
 
     if args.draws is not None and args.draws < 0:
         raise CaseError("--draws must be 0 (no Monte Carlo bands) or a positive number")
-    _check_target(_json_path(args), "--json")
-    _check_target(args.report, "--report")
+    if args.seed is not None and args.seed < 0:
+        raise CaseError(f"--seed must be 0 or a positive number (got {args.seed})")
+    _check_targets(args, "report", "json")
     an = analyze(case, draws=args.draws, seed=args.seed)
 
     def render(console: Console) -> None:
@@ -197,12 +247,9 @@ def _cmd_init(args: argparse.Namespace) -> int:
 
 def _cmd_quick(args: argparse.Namespace) -> int:
     from .jsonout import quick_document
-    from .quick import ROUNDING, quick_case, wrap_command
+    from .quick import quick_case, wrap_command
 
-    total = sum(args.shares)
-    scale = 100.0 / total if 100.0 < total <= 100.0 + ROUNDING else 1.0
-    _screen_inputs([scale * x for x in args.shares], args.merge)
-    _check_target(_json_path(args), "--json")
+    _check_targets(args, "save", "json")
     q = quick_case(
         args.shares,
         args.merge,
@@ -228,7 +275,11 @@ def _cmd_quick(args: argparse.Namespace) -> int:
         if args.save is None:
             console.print()
             console.print(
-                Text("Add --save case.toml to continue from here with a case file.", style="dim")
+                Text(
+                    "Change an assumption with --market-elasticity, --outside-share, --margin-of "
+                    "or --prices.\nAdd --save case.toml to continue from here with a case file.",
+                    style="dim",
+                )
             )
 
     _emit(args, lambda: quick_document(q, an), render)
@@ -242,7 +293,7 @@ def _cmd_sensitivity(args: argparse.Namespace) -> int:
     from .sensitivity import case_sensitivity
 
     case = _load(args.case)
-    _check_target(_json_path(args), "--json")
+    _check_targets(args, "json")
     r = case_sensitivity(case)
     _emit(
         args,
@@ -260,7 +311,7 @@ def _cmd_remedies(args: argparse.Namespace) -> int:
     from .remedies import compare_divestitures
 
     case = _load(args.case)
-    _check_target(_json_path(args), "--json")
+    _check_targets(args, "json")
     r = compare_divestitures(
         case.models,
         case.market,
@@ -287,43 +338,16 @@ def _cmd_remedies(args: argparse.Namespace) -> int:
     return EXIT_NO_RESULT
 
 
-def _screen_inputs(shares_pct: Sequence[float], merge: Sequence[int]) -> list[float]:
-    """Validate percent shares and merging positions."""
-    if len(shares_pct) < 2:
-        raise ValueError("--shares needs at least two firms")
-    if any(x != x or x <= 0 for x in shares_pct):
-        raise ValueError("--shares must be positive numbers")
-    total = sum(shares_pct)
-    if total < 10:
-        hint = (
-            f"; did you mean {' '.join(f'{100 * x:g}' for x in shares_pct)}?"
-            if all(x <= 1 for x in shares_pct)
-            else ""
-        )
-        raise ValueError(
-            f"--shares are percentages but these sum to {total:g}, which looks like fractions "
-            f"or a unit mix-up{hint}"
-        )
-    if total > 100 + 1e-9:
-        raise ValueError(f"--shares are percentages and must sum to at most 100 (got {total:g})")
-    bad = [i for i in merge if not 1 <= i <= len(shares_pct)]
-    if bad:
-        raise ValueError(
-            f"--merge positions are 1-based and must lie between 1 and {len(shares_pct)} "
-            f"(got {bad[0]})"
-        )
-    if len(set(merge)) < 2:
-        raise ValueError("--merge needs at least two different firms")
-    return [x / 100.0 for x in shares_pct]
-
-
 def _cmd_screen(args: argparse.Namespace) -> int:
     from .jsonout import screen_document
 
-    shares = _screen_inputs(args.shares, args.merge)
-    _check_target(_json_path(args), "--json")
-    inferred = 1.0 - sum(shares)
-    s = Shares.total(shares, "revenue") if inferred > 1e-9 else Shares.within(shares, "revenue")
+    check_shares(args.shares, args.merge, ROUNDING)
+    _check_targets(args, "json")
+    total = sum(args.shares)
+    scale = total if total > 100 else 100.0
+    shares = [x / scale for x in args.shares]
+    inferred = max(1.0 - sum(shares), 0.0)
+    s = Shares.within(shares, "revenue", inferred if inferred > 1e-9 else None)
     owners = [f"F{i + 1}" for i in range(len(shares))]
     pre = Ownership.from_owners(owners)
     post = pre.merged([owners[i - 1] for i in args.merge])
@@ -334,11 +358,13 @@ def _cmd_screen(args: argparse.Namespace) -> int:
         if inferred > 1e-9:
             console.print(
                 Text(
-                    f"Shares sum to {100 * (1 - inferred):g}%; the remaining {100 * inferred:.4g}% "
-                    "is treated as an atomistic outside good.",
+                    f"Shares sum to {total:g}%; the remaining {100 * inferred:.4g}% are other "
+                    "sellers of unknown size. The HHI level is a lower bound, its change is exact.",
                     style="dim",
                 )
             )
+        elif abs(total - 100) > 1e-9:
+            console.print(Text(f"Shares sum to {total:g}% and are rescaled to 100%.", style="dim"))
         screens_table(console, results, conc)
 
     _emit(args, lambda: screen_document(shares, list(args.merge), conc, results), render)
@@ -353,11 +379,17 @@ def _number(text: str) -> float:
     try:
         value = float(text)
     except ValueError:
+        parts = [x for x in re.split(r"[,;\s]+", text.strip()) if x]
         plain = text.strip().rstrip("%").replace(",", ".")
-        try:
-            hint = f"; did you mean {float(plain):g}?"
-        except ValueError:
-            hint = ""
+        hint = ""
+        if len(parts) > 2:
+            hint = f"; separate values with spaces: {' '.join(parts)}"
+        else:
+            try:
+                hint = f"; did you mean {float(plain):g}"
+                hint += f", or {' '.join(parts)} with a space?" if len(parts) == 2 else "?"
+            except ValueError:
+                hint = ""
         raise argparse.ArgumentTypeError(f"'{text}' is not a number{hint}") from None
     if value != value or value in (float("inf"), float("-inf")):
         raise argparse.ArgumentTypeError(f"'{text}' is not a finite number")
@@ -445,10 +477,11 @@ def build_parser() -> argparse.ArgumentParser:
         "price effects from shares and one margin",
         "Guideline screens, price effects by demand form and the cost savings that would offset\n"
         "them, from firm shares and one margin. Every assumption that is filled in is printed.\n"
-        "Shares, margin and savings are percentages.",
-        "mergerlab quick --shares 30 25 20 15 --merge 1 2 --margin 40",
-        "mergerlab quick --shares 40 35 25 --merge 2 3 --margin 30 --outside-share 10",
-        "mergerlab quick --shares 30 25 20 15 --merge 1 2 --margin 40 --save case.toml",
+        "Shares, margin and savings are percentages. Shares below 100% leave the rest to other\n"
+        "sellers, whose prices stay fixed.",
+        "mergerlab quick --shares 30 25 25 20 --merge 1 2 --margin 40",
+        "mergerlab quick --shares 40 35 25 --merge 2 3 --margin 30 --market-elasticity -1.5",
+        "mergerlab quick --shares 30 25 25 20 --merge 1 2 --margin 40 --save case.toml",
     )
     p.add_argument(
         "--shares", type=_number, nargs="+", required=True, metavar="PCT", help="share of each firm"
@@ -466,7 +499,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=_number,
         required=True,
         metavar="PCT",
-        help="Lerner margin (price - marginal cost) / price of the first merging firm",
+        help="margin of the first merging firm: (price - cost of one more unit) / price",
     )
     p.add_argument(
         "--margin-of", type=_whole, metavar="POS", help="the margin is that of this firm"
@@ -483,14 +516,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--outside-share",
         type=_number,
         metavar="PCT",
-        help="assumed share of the outside good; only when --shares sum to 100",
+        help="share of sales that go to alternatives outside the market; replaces the market "
+        "elasticity for logit, CES and linear demand",
     )
     p.add_argument(
         "--market-elasticity",
         type=_number,
         default=-1.0,
         metavar="E",
-        help="price elasticity of the whole market, for PCAIDS (default: -1)",
+        help="price elasticity of the whole market, for every demand form (default: -1)",
     )
     p.add_argument(
         "--efficiency",
@@ -564,8 +598,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = add(
         "screen",
         "guideline concentration screens from shares",
-        "HHI screens of the 2023 and 2010 U.S. and the 2004 EU merger guidelines.",
+        "HHI and share screens of the 2023 and 2010 U.S. and the 2026 EU merger guidelines; the\n"
+        "2004 EU guidelines, for mergers notified before 2027, with --rules eu2004.",
         "mergerlab screen --shares 65 17.4 15.4 --merge 2 3",
+        "mergerlab screen --shares 65 17.4 15.4 --merge 2 3 --rules eu2026 eu2004",
     )
     p.add_argument(
         "--shares", type=_number, nargs="+", required=True, metavar="PCT", help="shares in percent"
@@ -579,7 +615,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="positions of the merging firms, counted from 1",
     )
     p.add_argument(
-        "--rules", nargs="+", default=list(RULESETS), choices=RULESETS, help="rule sets to apply"
+        "--rules",
+        nargs="+",
+        default=list(RULESETS),
+        choices=ALL_RULESETS,
+        help=f"rule sets to apply (default: {' '.join(RULESETS)}; eu2004 for mergers notified "
+        "before 2027)",
     )
     _json_option(p)
     p.set_defaults(func=_cmd_screen)
@@ -605,12 +646,15 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    _tolerate_encodings()
     args = _parse(argv)
     try:
         if args.command is None:
             render_start(make_console())
             return 0
         return int(args.func(args))
+    except InputError as exc:
+        return _error(exc.for_command_line())
     except (CaseError, ValueError) as exc:
         return _error(str(exc))
     except OSError as exc:

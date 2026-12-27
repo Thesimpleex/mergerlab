@@ -12,7 +12,8 @@ def pct(x: float | None, digits: int = 1, signed: bool = True) -> str:
     """Fraction as a percentage string; ``-`` for missing values."""
     if x is None:
         return "-"
-    return f"{100 * x:+.{digits}f}%" if signed else f"{100 * x:.{digits}f}%"
+    x = 100 * x if round(100 * x, digits) else 0.0  # no negative zero
+    return f"{x:+.{digits}f}%" if signed and x else f"{x:.{digits}f}%"
 
 
 def money(x: float | None, currency: str = "USD", unit: str = "", digits: int = 1) -> str:
@@ -21,7 +22,7 @@ def money(x: float | None, currency: str = "USD", unit: str = "", digits: int = 
         return "-"
     sym = _SYMBOLS.get(currency, f"{currency} ")
     suffix = _SUFFIX.get(unit, f" {unit}")
-    sign = "-" if x < 0 else ""
+    sign = "-" if round(x, digits) < 0 else ""
     return f"{sign}{sym}{abs(x):,.{digits}f}{suffix}"
 
 
@@ -42,6 +43,17 @@ def points(x: float) -> str:
 def join_names(names: Sequence[str]) -> str:
     """``A``, ``A and B`` or ``A, B and C``."""
     return " and ".join(names) if len(names) <= 2 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def status_words(status: str) -> str:
+    """A status such as ``solver_failed`` as words."""
+    return status.replace("_", " ")
+
+
+def sentence(text: str | None) -> str:
+    """``text`` with a capital first letter and a full stop."""
+    text = (text or "").rstrip(".")
+    return f"{text[:1].upper()}{text[1:]}." if text else ""
 
 
 def in_sentence(label: str) -> str:

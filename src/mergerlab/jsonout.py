@@ -41,9 +41,9 @@ def _clean(value: Any) -> Any:
     return value
 
 
-def dumps(document: dict[str, Any]) -> str:
-    """The document as indented JSON text."""
-    return json.dumps(_clean(document), indent=2, ensure_ascii=False, allow_nan=False)
+def dumps(document: dict[str, Any], ascii_only: bool = False) -> str:
+    """The document as indented JSON text; ``ascii_only`` escapes all other characters."""
+    return json.dumps(_clean(document), indent=2, ensure_ascii=ascii_only, allow_nan=False)
 
 
 def _head(command: str) -> dict[str, Any]:
@@ -72,8 +72,10 @@ def _market(m: Market, parties: Iterable[int]) -> dict[str, Any]:
     lerner = m.lerner
     return {
         "share_basis": m.shares.basis.value,
+        "other_sellers": m.shares.others,
         "outside_share": m.shares.outside,
         "outside_price": m.outside_price,
+        "market_elasticity": m.market_elasticity,
         "revenue": m.revenue,
         "products": [
             {
@@ -134,7 +136,7 @@ def screen_document(
         **_head("screen"),
         "shares": shares,
         "merge": merge,
-        "outside_share": max(0.0, 1.0 - sum(shares)) if sum(shares) < 1 - 1e-11 else None,
+        "other_sellers": max(0.0, 1.0 - sum(shares)) if sum(shares) < 1 - 1e-9 else None,
         "concentration": _concentration(c),
         "screens": _screens(results),
     }
@@ -158,6 +160,7 @@ def _simulation(an: Analysis, s: Summary) -> dict[str, Any]:
                 "price_change": None
                 if o.price_change is None
                 else dict(zip(labels, o.price_change, strict=True)),
+                "implied_market_elasticity": r.market_elasticity,
                 "first_order_average": r.first_order_average,
                 "price_band": _band(r.band),
                 "cmcr_average": r.cmcr_average,
@@ -220,7 +223,7 @@ def quick_document(q: QuickCase, an: Analysis, s: Summary | None = None) -> dict
         **_head("quick"),
         **_simulation(an, s or summarize(an)),
         "assumptions": [{"topic": k, "text": v} for k, v in q.assumptions],
-        "not_identified": [{"forms": k, "reason": v} for k, v in q.not_identified],
+        "needs_assumption": [{"forms": k, "what": v} for k, v in q.needs_assumption],
     }
 
 

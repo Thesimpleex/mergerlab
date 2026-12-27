@@ -1,8 +1,11 @@
 """Commands as a user types them: output, exit codes, JSON documents and error messages."""
 
 import json
+import os
 import re
 import shlex
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -34,15 +37,18 @@ def run(tmp_path, monkeypatch, capsys):
 # ------------------------------------------------------------------------------ start and help
 
 
-def test_no_arguments_prints_working_commands_and_exits_zero(run):
+def test_no_arguments_prints_commands_that_all_work_in_the_order_given(run):
     code, out, err = run("")
     assert code == 0 and err == ""
-    commands = [ln.strip() for ln in out.splitlines() if ln.strip().startswith("mergerlab ")]
-    commands = [c for c in commands if c.split()[1] in ("demo", "quick", "init", "simulate")]
-    assert len(commands) >= 3
-    for c in commands[:3]:
-        code, out, err = run(re.split(r"\s{2,}", c)[0].removeprefix("mergerlab "))
-        assert code == 0 and "Traceback" not in err, c
+    commands = [ln.strip() for ln in out.splitlines() if ln.startswith("  mergerlab ")]
+    commands = [re.split(r"\s{2,}", c)[0].removeprefix("mergerlab ") for c in commands]
+    assert {c.split()[0] for c in commands} == {
+        "demo", "quick", "screen", "init", "simulate", "sensitivity", "remedies",
+    }  # fmt: skip
+    for c in commands:
+        extra = " --draws 5" if c.startswith(("demo", "simulate")) else ""
+        code, out, err = run(c + extra)
+        assert code == 0 and len(out) > 80 and "Traceback" not in err, c
 
 
 def test_every_command_has_a_description_and_an_example(run):
@@ -86,7 +92,7 @@ def test_init_writes_a_case_that_runs_unchanged(run, template):
     assert code == 0 and "sub/my.toml written" in out
     if template != "heinz":
         assert "ypothetical" in out
-        assert "ypothetical" in Path("sub/my.toml").read_text()
+        assert "ypothetical" in Path("sub/my.toml").read_text(encoding="utf-8")
     for line in re.findall(r"^  mergerlab (.*)$", out, flags=re.M):
         extra = " --draws 10" if line.startswith("simulate") else ""
         code, out, err = run(line + extra)
@@ -94,14 +100,14 @@ def test_init_writes_a_case_that_runs_unchanged(run, template):
 
 
 def test_init_and_save_never_overwrite_without_force(run):
-    Path("case.toml").write_text("mine")
+    Path("case.toml").write_text("mine", encoding="utf-8")
     for line in ("init", f"{QUICK} --save case.toml"):
         code, out, err = run(line)
         assert code == 2 and out == ""
         assert "case.toml already exists" in err and "--force" in err
-        assert Path("case.toml").read_text() == "mine"
+        assert Path("case.toml").read_text(encoding="utf-8") == "mine"
     assert run("init --force")[0] == 0
-    assert Path("case.toml").read_text() == bundled_case_text("starter")
+    assert Path("case.toml").read_text(encoding="utf-8") == bundled_case_text("starter")
 
 
 # ------------------------------------------------------------------------- terminal output
@@ -138,8 +144,48 @@ def test_sensitivity_prints_effects_scale_and_unreachable_ends(run):
 
 def test_quick_prints_every_assumption_and_the_forms_left_out(run):
     _, out, _ = run("quick --shares 40 35 25 --merge 2 3 --margin 30")
-    assert "Assumptions behind these numbers" in out and "Not identified by these inputs" in out
-    assert "--outside-share" in out and "under PCAIDS demand" in out
+    assert "Assumptions behind these numbers" in out and "Needs one more assumption" in out
+    assert "--market-elasticity" in out and "across 4 demand forms" in out
+    assert "Market elasticity: -1 under every demand form." in out
+    assert "17.2% on average" in out
+
+
+def test_quick_shows_the_saving_per_product_where_it_fits(run):
+    wide = run(QUICK, 120)[1]
+    assert "CMCR Firm 1" in wide and "CMCR Firm 2" in wide and "--json shows" not in wide
+    narrow = run(QUICK, 80)[1]
+    assert "CMCR Firm 1" not in narrow
+    assert "CMCR of each product: a wider terminal or --json shows them." in narrow
+    d = json.loads(run(f"{QUICK} --json")[1])
+    assert set(d["forms"][0]["cmcr"]) == {"Firm 1", "Firm 2"}
+
+
+def test_implied_market_elasticities_are_printed_where_they_differ(run):
+    out = " ".join(run("demo --draws 0")[1].split())
+    assert (
+        "Implied market elasticity: Logit -0.11, Nested logit -0.08, CES -1.08, Linear -0.11, "
+        "PCAIDS -1.08"
+    ) in out
+
+
+@pytest.mark.parametrize("encoding", ["cp1252", "ascii"])
+def test_output_survives_an_encoding_without_the_marks(tmp_path, encoding):
+    """As on Windows when output goes to a file."""
+    env = {**os.environ, "PYTHONIOENCODING": encoding, "PYTHONUTF8": "0"}
+
+    def call(line):
+        command = [sys.executable, "-m", "mergerlab.cli", *shlex.split(line)]
+        done = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, check=False)
+        assert done.returncode == 0, done.stderr
+        return done.stdout.decode(encoding)
+
+    call("init my_case.toml")
+    out = call("sensitivity my_case.toml")
+    assert "o base case" in out and "=" in out and "EUR" in out.replace("\u20ac", "EUR ")
+    call("simulate my_case.toml --draws 5")
+    text = call(f"{QUICK} --names \u0141\u00f3d\u017a B C D --json")
+    assert text.isascii()
+    assert json.loads(text)["market"]["products"][0]["name"] == "\u0141\u00f3d\u017a"
 
 
 def test_remedies_without_a_choice_explains_and_exits_one(run):
@@ -174,6 +220,10 @@ def test_remedies_without_a_choice_explains_and_exits_one(run):
         ("quick --shares 80 45 --merge 1 2 --margin 40", ["at most 100 (got 125)"]),
         ("screen --shares 17,4 30 --merge 1 2", ["'17,4' is not a number", "did you mean 17.4"]),
         ("screen --shares 30% 20 --merge 1 2", ["did you mean 30?"]),
+        ("screen --shares 30,25,20 --merge 1 2", ["separate values with spaces: 30 25 20"]),
+        ("simulate case.toml --seed -1", ["--seed must be 0 or a positive number (got -1)"]),
+        ("simulate case.toml --report x --json x", ["--report and --json both write to x"]),
+        (f"{QUICK} --market-elasticity -3", ["--market-elasticity", "weaker than -2.5"]),
     ],
 )
 def test_bad_input_gives_one_line_and_exit_code_two(run, line, parts):
@@ -195,13 +245,28 @@ def test_bad_input_gives_one_line_and_exit_code_two(run, line, parts):
         ('"Beech-Nut"]', '"Beechnut"]', ["unknown owner 'Beechnut'", "'Beech-Nut'"]),
         ("seed = 1", "seed = ", ["invalid TOML"]),
         ("seed = 1", "seed = 1\nmargin = 0.3", ["unknown key 'margin'", "belongs in"]),
+        ("seed = 1", "seed = -1", ["seed must be 0 or a positive number"]),
+        ("share = 0.174", "share = -0.174", ["share of Heinz is -0.174", "must be positive"]),
+        ('period = "per year"', "revenue = 5.0", ["'revenue' belongs in [market]"]),
+        ("other_sellers = 0.022", "other_sellers = 0.03", ["other_sellers must sum to 1"]),
+        ("other_sellers = 0.022", "market_elasticity = -1.0", ["state the missing 0.022 as"]),
+        (
+            'products = ["Heinz", "Beech-Nut"]',
+            'products = ["Gerbr"]',
+            ["not in [[products]]: 'Gerbr'", "did you mean 'Gerber'"],
+        ),
+        (
+            'products = ["Heinz", "Beech-Nut"]',
+            'products = ["Gerber"]',
+            ["must own a product of a merging firm", "'Heinz', 'Beech-Nut'"],
+        ),
     ],
 )
 def test_case_file_errors_name_file_line_and_remedy(run, old, new, parts):
     text = bundled_case_text("heinz")
     assert text.count(old) >= 1
     broken = text.replace(old, new, 1)
-    Path("bad.toml").write_text(broken)
+    Path("bad.toml").write_text(broken, encoding="utf-8")
     line = broken[: broken.index(new)].count("\n") + 1 + new.count("\n")
     code, out, err = run("simulate bad.toml")
     assert code == 2 and out == "" and err.count("\n") == 1
@@ -308,24 +373,41 @@ def test_json_values_agree_with_the_terminal_and_the_library(run):
 def test_json_to_a_file_keeps_the_normal_output(run):
     code, out, err = run(f"{QUICK} --json out/result.json")
     assert code == 0 and "Price effects by demand form" in out and "out/result.json" in err
-    assert json.loads(Path("out/result.json").read_text())["command"] == "quick"
+    assert json.loads(Path("out/result.json").read_text(encoding="utf-8"))["command"] == "quick"
 
 
 def test_json_option_may_stand_before_the_case_file(run):
     run("init")
     code, out, _ = run("simulate --draws 0 --json case.toml")
     assert code == 0 and json.loads(out)["command"] == "simulate"
-    assert Path("case.toml").read_text() == bundled_case_text("starter")
+    assert Path("case.toml").read_text(encoding="utf-8") == bundled_case_text("starter")
 
 
 def test_a_saving_above_one_hundred_percent_is_called_impossible(run):
-    _, out, _ = run("quick --shares 30 25 20 15 --merge 1 2 --margin 95")
-    assert "to above 100%" in out and "cannot be achieved" in out
+    _, out, _ = run("quick --shares 50 40 10 --merge 1 2 --margin 40 --market-elasticity -.6")
+    assert "none, it would exceed 100%" in out and "cannot be achieved" in out
+    _, out, _ = run("quick --shares 30 25 20 15 --merge 1 2 --margin 95 --outside-share 10")
+    assert "to above 100%" in out
     assert "cannot be achieved" not in run(QUICK)[1]
 
 
-def test_a_merger_to_monopoly_reports_that_pcaids_has_no_finite_equilibrium(run):
-    code, out, _ = run("quick --shares 50 45 --merge 1 2 --margin 5")
-    assert code == 0 and "PCAIDS: solver failed. prices rise without bound" in out
-    code, out, err = run("quick --shares 60 40 --merge 1 2 --margin 30")
+def test_a_merger_to_monopoly_reports_the_forms_without_a_finite_equilibrium(run):
+    code, out, _ = run("quick --shares 60 40 --merge 1 2 --margin 30")
+    assert code == 0 and "across 2 demand forms" in out
+    for form in ("CES", "PCAIDS"):
+        assert f"{form}: solver failed. Prices rise without bound" in out
+    run("quick --shares 60 40 --merge 1 2 --margin 30 --save case.toml")
+    text = (
+        Path("case.toml")
+        .read_text(encoding="utf-8")
+        .replace('"logit", "ces", "linear", "pcaids"', '"pcaids"')
+    )
+    Path("case.toml").write_text(text, encoding="utf-8")
+    code, out, err = run("simulate case.toml --draws 0")
     assert code == 1 and "no demand form could be calibrated and solved" in err
+
+
+def test_a_product_that_would_be_withdrawn_is_named(run):
+    code, out, _ = run("quick --shares 80 4 16 --merge 1 2 --margin 60 --outside-share 10")
+    assert code == 0
+    assert "Linear: corner solution. Firm 2 would be withdrawn from sale" in " ".join(out.split())

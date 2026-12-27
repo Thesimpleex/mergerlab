@@ -1,17 +1,20 @@
 """From shares and one margin to a complete case, with every filled-in assumption stated.
 
-Which demand forms are identified by shares and one Lerner margin:
+Shares and one Lerner margin say how customers split between the firms, but not how many of them
+leave the market when all prices rise. One more number settles that, and it can be given in two
+ways:
 
-* **PCAIDS** always: the margin of a single-product firm gives its own-price elasticity
-  (``-1 / margin``). The market elasticity is not observed and is an assumption (default -1).
-* **Logit** and **CES** if an outside good with a known share exists: the margin then fixes the
-  price coefficient or the elasticity of substitution. Shares that sum to 100% say nothing about
-  the outside good, and the share cannot be recovered from a single margin, so these forms are
-  left out unless an outside share is stated explicitly.
-* **Linear** needs a margin and diversion ratios for every product. It runs with two further
-  assumptions, margins of the other firms taken from the logit fit and diversion proportional to
-  shares, and therefore only where logit does.
-* **Nested logit** is never identified: nests and the nesting parameter are not in the inputs.
+* The **market elasticity** (default -1). Every demand form is calibrated to it: logit and linear
+  demand through the outside share it implies, CES and PCAIDS directly. The forms then share
+  prices, shares, margin and market elasticity, and the spread between them is the demand form.
+* An **outside share**, stated explicitly. Logit, CES and linear demand are calibrated to it, and
+  each implies its own market elasticity; PCAIDS keeps the market elasticity.
+
+Linear demand also needs the margins of the other firms, taken from the logit fit. Nested logit
+needs one more assumption, nests and a nesting parameter, and is left out.
+
+Shares that sum to less than 100% leave the rest to other sellers. They belong to the market,
+unlike the outside good, and their prices are held fixed.
 
 The case is written as TOML text first and read back with the ordinary case loader, so the saved
 file and the printed result cannot differ.
@@ -20,6 +23,7 @@ file and the printed result cannot differ.
 from __future__ import annotations
 
 import json
+import math
 import textwrap
 import tomllib
 from collections.abc import Sequence
@@ -27,6 +31,7 @@ from dataclasses import dataclass
 
 from . import __version__
 from .case import Case, parse_case
+from .errors import InputError, market_too_elastic
 
 __all__ = ["QuickCase", "quick_case"]
 
@@ -40,7 +45,7 @@ class QuickCase:
     case: Case
     toml: str
     assumptions: tuple[tuple[str, str], ...]
-    not_identified: tuple[tuple[str, str], ...]
+    needs_assumption: tuple[tuple[str, str], ...]
 
 
 def _tidy(x: float) -> float:
@@ -53,8 +58,82 @@ def _text(value: str) -> str:
 
 def _check_percent(name: str, value: float, upper: float = 100.0) -> float:
     if not 0 < value < upper:
-        raise ValueError(f"{name} is a percentage between 0 and {upper:g} (got {value:g})")
+        raise InputError(f"<{name}> is a percentage between 0 and {upper:g} (got {value:g})")
     return value
+
+
+def check_shares(shares: Sequence[float], merge: Sequence[int], rounding: float = 0.0) -> None:
+    """Refuse percent shares and 1-based merging positions that make no sense.
+
+    ``rounding`` is the number of points by which the shares may exceed 100.
+    """
+    if len(shares) < 2:
+        raise InputError("<shares> needs at least two firms")
+    if any(not (x > 0 and math.isfinite(x)) for x in shares):
+        raise InputError("<shares> must be positive numbers")
+    total = sum(shares)
+    if total < 10:
+        hint = (
+            f"; did you mean {' '.join(f'{100 * x:g}' for x in shares)}?"
+            if all(x <= 1 for x in shares)
+            else ""
+        )
+        raise InputError(
+            f"<shares> are percentages but these sum to {total:g}, which looks like fractions "
+            f"or a unit mix-up{hint}"
+        )
+    if total > 100 + rounding + 1e-9:
+        raise InputError(f"<shares> are percentages and must sum to at most 100 (got {total:g})")
+    bad = [i for i in merge if not 1 <= i <= len(shares)]
+    if bad:
+        raise InputError(
+            f"<merge> positions are 1-based and must lie between 1 and {len(shares)} (got {bad[0]})"
+        )
+    if len(set(merge)) < 2:
+        raise InputError("<merge> needs at least two different firms")
+
+
+def _check_rest(
+    n: int,
+    labels: Sequence[str],
+    prices: Sequence[float] | None,
+    revenue: float | None,
+    margin: float,
+    margin_of: int | None,
+    efficiency: float,
+    market_elasticity: float,
+    share_basis: str,
+) -> None:
+    if len(labels) != n:
+        raise InputError(f"<names> lists {len(labels)} names for {n} shares")
+    if not all(x.strip() and x.isprintable() for x in labels):
+        raise InputError("<names> must be printable and not empty")
+    if len(set(labels)) != n:
+        raise InputError("<names> must be different from each other")
+    if prices is not None and len(prices) != n:
+        raise InputError(f"<prices> lists {len(prices)} prices for {n} shares")
+    if prices is not None and any(not (p > 0 and math.isfinite(p)) for p in prices):
+        raise InputError("<prices> must be positive")
+    if revenue is not None and not (revenue > 0 and math.isfinite(revenue)):
+        raise InputError("<revenue> must be positive")
+    if 0 < margin < 1:
+        raise InputError(
+            f"<margin> is a percentage and {margin:g} looks like a fraction; "
+            f"did you mean {100 * margin:g}?"
+        )
+    _check_percent("margin", margin)
+    if not 0 <= efficiency < 100:
+        raise InputError(f"<efficiency> is a percentage between 0 and 100 (got {efficiency:g})")
+    if not (market_elasticity < 0 and math.isfinite(market_elasticity)):
+        raise InputError(f"<market_elasticity> must be negative (got {market_elasticity:g})")
+    if -market_elasticity >= 100.0 / margin:
+        raise InputError(
+            f"<market_elasticity>: {market_too_elastic(market_elasticity, 100.0 / margin)}"
+        )
+    if margin_of is not None and not 1 <= margin_of <= n:
+        raise InputError(f"<margin_of> must lie between 1 and {n} (got {margin_of})")
+    if share_basis not in ("revenue", "quantity"):
+        raise InputError(f"<share_basis> must be 'revenue' or 'quantity' (got '{share_basis}')")
 
 
 def quick_case(
@@ -78,129 +157,100 @@ def quick_case(
 
     ``shares``, ``margin``, ``efficiency`` and ``outside_share`` are percentages; ``merge`` and
     ``margin_of`` are 1-based positions in ``shares``. The margin belongs to the first merging
-    firm unless ``margin_of`` says otherwise.
+    firm unless ``margin_of`` says otherwise. Shares below 100% leave the rest to other sellers
+    in the market. Every demand form is calibrated to ``market_elasticity`` unless
+    ``outside_share``, the share of an outside good in all sales including its own, is given.
+
+    Raises :class:`~mergerlab.errors.InputError` for input that makes no sense.
     """
+    check_shares(shares, merge, ROUNDING)
     n = len(shares)
     labels = list(names) if names is not None else [f"Firm {i + 1}" for i in range(n)]
-    if len(labels) != n:
-        raise ValueError(f"--names lists {len(labels)} names for {n} shares")
-    if not all(x.strip() and x.isprintable() for x in labels):
-        raise ValueError("--names must be printable and not empty")
-    if len(set(labels)) != n:
-        raise ValueError("--names must be different from each other")
-    if prices is not None and len(prices) != n:
-        raise ValueError(f"--prices lists {len(prices)} prices for {n} shares")
-    if prices is not None and any(not p > 0 for p in prices):
-        raise ValueError("--prices must be positive")
-    if revenue is not None and not revenue > 0:
-        raise ValueError("--revenue must be positive")
-    if 0 < margin < 1:
-        raise ValueError(
-            f"--margin is a percentage and {margin:g} looks like a fraction; "
-            f"did you mean {100 * margin:g}?"
-        )
-    _check_percent("--margin", margin)
-    if not 0 <= efficiency < 100:
-        raise ValueError(f"--efficiency is a percentage between 0 and 100 (got {efficiency:g})")
-    if not market_elasticity < 0:
-        raise ValueError("--market-elasticity must be negative")
+    _check_rest(
+        n, labels, prices, revenue, margin, margin_of, efficiency, market_elasticity, share_basis
+    )
     anchor = merge[0] if margin_of is None else margin_of
-    if not 1 <= anchor <= n:
-        raise ValueError(f"--margin-of must lie between 1 and {n} (got {anchor})")
     parties = [labels[i - 1] for i in dict.fromkeys(merge)]
     anchor_name = labels[anchor - 1]
 
     total = sum(shares)
-    observed_outside = total < 100 - ROUNDING
-    notes: list[tuple[str, str]] = [
-        ("Products", "each firm is treated as selling one product"),
-        (
-            "Margin",
-            f"{margin:g}% is the Lerner margin, (price - marginal cost) / price, of {anchor_name}"
-            + (", the first merging firm" if margin_of is None else "")
-            + "; the other margins follow from the demand form",
-        ),
-    ]
-    if observed_outside:
-        if outside_share is not None and abs(outside_share - (100 - total)) > 1e-9:
-            raise ValueError(
-                f"--outside-share {outside_share:g} contradicts --shares, which leave "
-                f"{100 - total:g}% to other sellers; drop --outside-share or make them sum to 100"
-            )
-        outside = 100.0 - total
-        inside = [x / 100.0 for x in shares]
-        notes.append(
-            (
-                "Outside good",
-                f"the {outside:.4g}% not covered by --shares is what customers turn to instead; "
-                "small sellers in the HHI screens, a single alternative in logit, CES and linear",
-            )
-        )
-    else:
-        if abs(total - 100) > 1e-9:
-            notes.append(("Rounding", f"shares sum to {total:g}% and are rescaled to 100%"))
-        outside = 0.0 if outside_share is None else _check_percent("--outside-share", outside_share)
-        inside = [x / total * (1 - outside / 100.0) for x in shares]
-        if outside:
-            notes.append(
-                (
-                    "Outside good",
-                    f"{outside:g}% assumed with --outside-share; the shares are rescaled to "
-                    f"{100 - outside:g}% for the simulation, the HHI screens use them as given",
-                )
-            )
-    has_outside = outside > 0
-    values = [_tidy(x) for x in inside]
-    outside_value = _tidy(1.0 - sum(values)) if has_outside else 0.0
+    listed_all = total >= 100 - ROUNDING
+    outside = 0.0 if outside_share is None else _check_percent("outside_share", outside_share) / 100
+    scale = (1.0 - outside) / (total if listed_all else 100.0)
+    values = [_tidy(x * scale) for x in shares]
+    outside = _tidy(outside)
+    others = 0.0 if listed_all else _tidy(1.0 - sum(values) - outside)
 
     p = [1.0] * n if prices is None else [float(x) for x in prices]
     units = [v / x for v, x in zip(values, p, strict=True)] if share_basis == "revenue" else values
     mean_price = _tidy(sum(u * x for u, x in zip(units, p, strict=True)) / sum(units))
-    equal_prices = max(p) == min(p)
-    if prices is None:
-        notes.append(
-            ("Prices", "none given, so all are set to 1; revenue and quantity shares then coincide")
-        )
-    elif has_outside and not equal_prices:
+    same_price = max(p) == min(p)
+
+    notes: list[tuple[str, str]] = [
+        (
+            "Competition",
+            "each firm sells one product and sets its price on its own (Bertrand); the cost of one "
+            "more unit does not depend on output",
+        ),
+        (
+            "Margin",
+            f"{margin:g}% is (price - cost of one more unit) / price of {anchor_name}"
+            + (", the first merging firm" if margin_of is None else "")
+            + f". Its own-price elasticity is therefore {-100 / margin:.3g}; the other margins "
+            "follow from the demand form, for linear demand from the logit fit",
+        ),
+    ]
+    if outside:
+        notes += [
+            (
+                "Outside good",
+                f"{100 * outside:.4g}% of all sales go to alternatives outside the market. Logit, "
+                "CES and linear demand are calibrated to it and imply different market "
+                "elasticities. It does not enter the HHI",
+            ),
+            ("Market elasticity", f"{market_elasticity:g} for PCAIDS, which has no outside good"),
+        ]
+    else:
         notes.append(
             (
-                "Outside price",
-                f"{mean_price:.4g}, the average price per unit sold, so that the outside share is "
-                "the same in revenue and in units",
-            )
-        )
-    models = ["logit", "ces", "linear", "pcaids"] if has_outside else ["pcaids"]
-    if has_outside:
-        notes.append(
-            (
-                "Linear",
-                "margins of the other firms come from the logit fit, diversion is proportional to "
-                "shares",
+                "Market elasticity",
+                f"{market_elasticity:g}: if all sellers raise prices by 1%, the market sells "
+                f"{-market_elasticity:g}% fewer units. Every demand form is calibrated to it. "
+                "Logit and linear demand take their outside share from it, which does not enter "
+                "the HHI",
             )
         )
     notes.append(
         (
-            "PCAIDS",
-            "has no outside good; how far the whole market shrinks when prices rise is set by the "
-            f"market elasticity, {market_elasticity:g} here (--market-elasticity). The own-price "
-            f"elasticity of {anchor_name} is {-100 / margin:.3g}, minus one over its margin",
+            "Switching",
+            "customers who leave a firm spread over the others in proportion to market shares; no "
+            "firm is a closer rival than its share suggests",
         )
     )
-
-    missing: list[tuple[str, str]] = []
-    if not has_outside:
-        missing.append(
+    if others:
+        notes.append(
             (
-                "Logit, CES, linear",
-                "the shares sum to 100% and leave no outside good; state one with "
-                "--outside-share, for example --outside-share 10",
+                "Other sellers",
+                f"{100 - total:.4g}% of the market is not covered by the shares. These sellers "
+                "keep their prices"
+                + ("" if same_price else ", assumed to be the average price per unit")
+                + ". Their sizes are unknown, so the HHI level is a lower bound; its change is not "
+                "affected",
             )
         )
-    missing.append(
+    if abs(total - 100) > 1e-9 and listed_all:
+        notes.append(("Rounding", f"shares sum to {total:g}% and are rescaled to 100%"))
+    if prices is None:
+        notes.append(("Prices", "none given, so all are set to 1"))
+    elif outside and not same_price:
+        notes.append(("Outside price", f"{mean_price:.4g}, the average price per unit sold"))
+
+    missing = (
         (
             "Nested logit",
-            "needs nests and a nesting parameter; add them to a case file written with --save",
-        )
+            "nests, that is which products are close substitutes, and a nesting parameter; add "
+            "both to a saved case file",
+        ),
     )
 
     out = [
@@ -218,10 +268,16 @@ def quick_case(
     out += ["", "[market]", f"share_basis = {_text(share_basis)}"]
     if revenue is not None:
         out.append(f"revenue = {float(revenue)!r}  # sales of the listed firms")
-    if has_outside:
-        origin = "not covered by the shares" if observed_outside else "(assumption)"
-        out.append(f"outside_share = {outside_value!r}  # {origin}")
+    if others:
+        out.append(f"other_sellers = {others!r}  # sellers in the market that are not listed")
+    if outside:
+        out.append(f"outside_share = {outside!r}  # (assumption) not part of the market")
         out.append(f"outside_price = {mean_price!r}  # (assumption) average price per unit sold")
+    else:
+        out.append(
+            f"market_elasticity = {float(market_elasticity)!r}  "
+            "# (assumption) for every demand form"
+        )
     for i in range(n):
         out += ["", "[[products]]", f"name = {_text(labels[i])}"]
         out.append(f"price = {p[i]!r}" + ("  # (assumption)" if prices is None else ""))
@@ -230,37 +286,40 @@ def quick_case(
             out.append(f"margin = {_tidy(margin / 100.0)!r}  # Lerner margin")
     quoted = ", ".join(_text(x) for x in parties)
     out += ["", "[merger]", f"parties = [{quoted}]", f"efficiency = {_tidy(efficiency / 100.0)!r}"]
-    out += ["", "[models]", f"include = [{', '.join(_text(m) for m in models)}]"]
-    if has_outside:
-        out += [
-            "",
-            "[models.linear]",
-            'fill_margins = "logit"  # (assumption) other margins from the logit fit',
-        ]
     out += [
+        "",
+        "[models]",
+        f"include = [{', '.join(_text(m) for m in ('logit', 'ces', 'linear', 'pcaids'))}]",
+        "",
+        "[models.linear]",
+        'fill_margins = "logit"  # (assumption) other margins from the logit fit',
         "",
         "[models.pcaids]",
         f"product = {_text(anchor_name)}  # own-price elasticity = -1 / margin",
-        f"market_elasticity = {float(market_elasticity)!r}  # (assumption)",
+    ]
+    if outside:
+        out.append(f"market_elasticity = {float(market_elasticity)!r}  # (assumption)")
+    # a range that reaches the elasticity of the firm itself could not be calibrated
+    strong = min(-1.5 * market_elasticity, 0.5 * (100.0 / margin - market_elasticity))
+    out += [
         "",
         "[uncertainty]",
         "draws = 500",
         "seed = 1",
         "margin_halfwidth = 0.1",
-        f"market_elasticity_range = [{_tidy(1.5 * market_elasticity)!r}, "
-        f"{_tidy(0.5 * market_elasticity)!r}]",
+        f"market_elasticity_range = [{_tidy(-strong)!r}, {_tidy(0.5 * market_elasticity)!r}]",
     ]
-    if has_outside:
-        hi = min(2 * outside_value, 0.5 * (1 + outside_value))
-        out.append(f"outside_share_range = [{_tidy(0.5 * outside_value)!r}, {_tidy(hi)!r}]")
-        out.append("diversion_concentration = 30.0")
-    if has_outside and not observed_outside:
-        out += ["", "[screens]", 'outside = "exclude"  # HHI from the shares as given']
+    if outside:
+        hi = min(2 * outside, 0.5 * (1 + outside))
+        out.append(f"outside_share_range = [{_tidy(0.5 * outside)!r}, {_tidy(hi)!r}]")
+    out.append("diversion_concentration = 30.0")
+    if outside:
+        out += ["", "[screens]", 'outside = "exclude"  # the outside good is no part of the market']
     out += ["", "[assumptions]", "notes = ["]
     out += [f"  {_text(f'{k}: {v}.')}," for k, v in notes]
     out += ["]", ""]
     toml = "\n".join(out)
-    return QuickCase(parse_case(tomllib.loads(toml)), toml, tuple(notes), tuple(missing))
+    return QuickCase(parse_case(tomllib.loads(toml)), toml, tuple(notes), missing)
 
 
 def wrap_command(argv: Sequence[str], width: int = 88) -> str:

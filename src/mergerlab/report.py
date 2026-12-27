@@ -13,9 +13,9 @@ from pathlib import Path
 
 from . import __version__
 from .case import Analysis, Case
-from .formatting import amount, in_sentence, join_names, money, pct, points
+from .formatting import amount, in_sentence, join_names, money, pct, points, status_words
 from .sensitivity import SensitivityReport, SensitivityRow, case_sensitivity
-from .summary import ModelRow, Summary, summarize
+from .summary import ModelRow, Summary, elasticity_sentence, summarize
 from .terminal import IMPOSSIBLE, end_notes, input_value, nice_ticks
 
 _CSS = """
@@ -48,6 +48,7 @@ p { margin:0 0 12px; max-width:760px; }
 .kf .v { font-size:30px; font-weight:300; letter-spacing:-.035em; line-height:1.05;
   font-variant-numeric:tabular-nums; white-space:nowrap; }
 .kf .v.hot { color:var(--accent); }
+.kf .v.long { font-size:23px; line-height:1.37; }
 .kf .l { font-size:13.5px; line-height:1.45; color:var(--ink2); margin-top:12px; max-width:230px; }
 .findings { margin:20px 0 0; border-top:1px solid var(--ink); }
 .findings .row { display:grid; grid-template-columns:190px 1fr; gap:24px; padding:15px 0;
@@ -107,6 +108,7 @@ _TAG = {
     "warrants_scrutiny": ("ink", "Warrants scrutiny"),
     "unlikely_concerns": ("grey", "Concerns unlikely"),
     "no_presumption": ("grey", "No presumption"),
+    "no_indicator": ("ink", "No all-clear"),
 }
 
 
@@ -146,6 +148,10 @@ def _short_range(lo: float, hi: float, fmt) -> str:
     return first[: len(first) - j] + "\u2013" + last[i:]
 
 
+def _join_short(r: tuple[float, float], fmt) -> str:
+    return _short_range(*r, fmt)
+
+
 def _avg(r: ModelRow) -> float:
     assert r.average_change is not None
     return r.average_change
@@ -173,7 +179,15 @@ class _Canvas:
     """SVG canvas with a percentage axis: grid lines, tick labels and an axis title."""
 
     def __init__(
-        self, size: str, left: int, plot_height: float, lo: float, hi: float, title: str, aria: str
+        self,
+        size: str,
+        left: int,
+        plot_height: float,
+        lo: float,
+        hi: float,
+        title: str,
+        aria: str,
+        zero_line: bool = True,
     ) -> None:
         self.narrow = size == "narrow"
         self.width = 380 if self.narrow else 880
@@ -187,7 +201,8 @@ class _Canvas:
         ]
         for t in self.ticks:
             x = self.x(t)
-            self.line(x, self.top, x, self.bottom, _GRID)
+            if zero_line or abs(t) > 1e-12:
+                self.line(x, self.top, x, self.bottom, _GRID)
             self.line(x, self.bottom, x, self.bottom + 5, _INK)
             self.text(x, self.bottom + 20, f"{100 * t:g}%", 12, _MUTED, "middle")
         self.line(left, self.bottom, self.width - self.right, self.bottom, _INK)
@@ -260,7 +275,7 @@ def _forms_chart(
     hot = max(range(len(rows)), key=lambda i: rows[i][1])
 
     def draw(size: str) -> str:
-        rh, gap = 48, 14
+        rh, gap = 50, 14
         plot = rh * len(rows) + (gap + rh if ensemble else 0)
         c = _Canvas(size, 104 if size == "narrow" else 150, plot, lo, max(hi, 0.02), axis, aria)
 
@@ -275,15 +290,15 @@ def _forms_chart(
             c.text(c.left - 14, y + 4.5, label, 13, strong, "end", 500 if red else 400)
             if band:
                 c.rect(c.x(band[0]), c.x(band[2]), y, 12, _SOFT if red else _RULE)
-                c.line(c.x(band[1]), y - 6, c.x(band[1]), y + 6, strong, 1.5)
+                c.line(c.x(band[1]), y - 10, c.x(band[1]), y + 10, strong, 1.5)
             if value is not None:
                 c.dot(c.x(value), y, strong)
             shown = value if value is not None else band[1] if band else None
             if shown is not None:
                 c.text(
                     c.x(shown),
-                    y - 12,
-                    f"{100 * shown:.1f}%",
+                    y - 15,
+                    pct(shown, signed=False),
                     12.5,
                     _ACCENT if red else _INK,
                     "middle",
@@ -295,7 +310,7 @@ def _forms_chart(
         if ensemble:
             y = c.top + rh * len(rows)
             c.line(0 if c.narrow else 20, y + gap / 2, c.width - c.right, y + gap / 2, _RULE)
-            row(y + gap + rh * 0.62, "Ensemble", None, ensemble, False)
+            row(y + gap + rh * 0.62, "All forms", None, ensemble, False)
         return c.svg()
 
     return draw("wide") + draw("narrow")
@@ -310,10 +325,13 @@ def _tornado_chart(r: SensitivityReport, axis: str) -> str:
 
     def ends(row: SensitivityRow) -> tuple[str, str]:
         lo, hi = row.effects
-        left, right = f"{100 * lo:.1f}%", f"{100 * hi:.1f}%"
+        left, right = pct(lo, signed=False), pct(hi, signed=False)
         for end in (row.low, row.high):
             if not end.ok and end.limit_change is not None and end.limit_value is not None:
-                note = f"{100 * end.limit_change:.1f}% (limit, {input_value(row, end.limit_value)})"
+                note = (
+                    f"{pct(end.limit_change, signed=False)} "
+                    f"(limit, {input_value(row, end.limit_value)})"
+                )
                 if end.limit_change >= row.base_change:
                     right = note
                 else:
@@ -334,8 +352,8 @@ def _tornado_chart(r: SensitivityReport, axis: str) -> str:
                 lo_v,
                 hi_v,
                 None,
-                f"{100 * lo_v:.1f}%",
-                f"{100 * hi_v:.1f}%",
+                pct(lo_v, signed=False),
+                pct(hi_v, signed=False),
             )
         )
     entries.sort(key=lambda e: e[2] - e[3])
@@ -345,7 +363,9 @@ def _tornado_chart(r: SensitivityReport, axis: str) -> str:
     def draw(size: str) -> str:
         narrow = size == "narrow"
         rh = 58 if narrow else 44
-        c = _Canvas(size, 34 if narrow else 250, rh * len(entries), lows, highs * 1.16, axis, aria)
+        left_edge, height = 34 if narrow else 250, rh * len(entries)
+        # labels of small effects sit where the grid line at zero would be
+        c = _Canvas(size, left_edge, height, lows, highs * 1.16, axis, aria, zero_line=lows < 0)
         for i, (label, detail, lo, hi, base, left, right) in enumerate(entries):
             red = i == 0
             y = c.top + rh * i + rh * (0.72 if narrow else 0.5)
@@ -379,6 +399,31 @@ def _exhibit(number: int, topic: str, title: str, subtitle: str, chart: str, sou
     )
 
 
+def _move(r: tuple[float, float], bold: bool = False) -> str:
+    """``rise by 3.9% to 15.2%``, ``fall by ...``, ``stay unchanged`` or ``change by ...``."""
+    lo, hi = r
+    if round(lo, 3) == round(hi, 3) == 0:
+        return "stay <b>unchanged</b>" if bold else "stay unchanged"
+    if round(lo, 3) >= 0:
+        verb, text = "rise by", _range_text(r, lambda v: pct(v, signed=False))
+    elif round(hi, 3) <= 0:
+        verb, text = "fall by", _range_text((-hi, -lo), lambda v: pct(v, signed=False))
+    else:
+        verb, text = "change by", _range_text(r, pct)
+    return f"{verb} <b>{text}</b>" if bold else f"{verb} {text}"
+
+
+def _saving_clause(case: Case) -> str:
+    """Whether amounts are before or after a cost saving assumed in the case."""
+    if case.efficiency > 0:
+        return f"after the assumed {case.efficiency:.1%} cost saving"
+    return "before any efficiencies"
+
+
+def _gain_note(s: Summary) -> str:
+    return "; a negative value is a gain" if s.harm_range and s.harm_range[0] < 0 else ""
+
+
 def _key_figures(an: Analysis, s: Summary) -> str:
     case = an.case
     sim = an.simulation
@@ -394,11 +439,16 @@ def _key_figures(an: Analysis, s: Summary) -> str:
     ]
     n_ok = len([r for r in s.rows if r.status == "ok"])
     if s.point_range:
+        falls = round(s.point_range[0], 3) < 0
+        saving = f", {_saving_clause(case)}" if case.efficiency > 0 else ""
+        forms = f"across {_count(n_ok)} demand forms" if n_ok > 1 else "under one demand form"
         cards.append(
             (
-                _short_range(*s.point_range, lambda v: pct(v, signed=False)),
-                f"predicted price increase of the merging firms across {_count(n_ok)} demand "
-                "forms (point estimates)",
+                _range_text(s.point_range, pct)
+                if falls
+                else _short_range(*s.point_range, lambda v: pct(v, signed=False)),
+                f"predicted price {'change' if falls else 'increase'} of the merging firms on "
+                f"average, {forms}{saving}",
                 True,
             )
         )
@@ -412,20 +462,24 @@ def _key_figures(an: Analysis, s: Summary) -> str:
         cards.append(
             (
                 _short_range(*s.cmcr_range, lambda v: pct(v, signed=False)),
-                f"marginal-cost savings that would keep prices flat{scale}",
+                f"marginal-cost savings, on average, that would keep prices flat{scale}",
                 False,
             )
         )
     if s.harm_range and case.market.revenue is not None:
         cards.append(
             (
-                _short_range(*s.harm_range, lambda v: money(v, case.currency, case.revenue_unit)),
-                f"consumer harm (compensating variation) {case.period}, before efficiencies",
+                (_range_text if s.harm_range[0] < 0 else _join_short)(
+                    s.harm_range, lambda v: money(v, case.currency, case.revenue_unit)
+                ),
+                f"consumer harm (compensating variation) {case.period}, {_saving_clause(case)}"
+                f"{_gain_note(s)}",
                 False,
             )
         )
     html = "".join(
-        f'<div class="kf"><div class="v{" hot" if hot else ""}">{escape(v)}</div>'
+        f'<div class="kf"><div class="v{" hot" if hot else ""}{" long" if len(v) > 13 else ""}">'
+        f"{escape(v)}</div>"
         f'<div class="l">{escape(label)}</div></div>'
         for v, label, hot in cards
     )
@@ -447,14 +501,38 @@ def _screens_section(an: Analysis) -> str:
         f"HHI rises from {points(c.hhi_pre)} to {points(c.hhi_post)} and the merged firm holds "
         f"{c.merged_share:.1%}"
     )
+    applied = {r.ruleset for r in sim.screens}
+    eu = ""
+    if "eu2026" in applied:
+        eu += (
+            "Paragraph 133 of the 2026 EU guidelines, which apply to mergers notified from 1 "
+            "January 2027, lists structures without concerns; outside that list they set no "
+            "presumption of harm. "
+        )
+    if "eu2004" in applied:
+        eu += (
+            "Paragraph 21 of the 2004 EU guidelines states that their HHI levels give rise to no "
+            "presumption in either direction. "
+        )
+    shares = an.case.market.shares
+    lower = (
+        "Other sellers count in the market, but their sizes are unknown, so the HHI level is a "
+        "lower bound. "
+        if shares.others is not None
+        else ""
+    )
+    outside = (
+        "The outside good is no part of the market and is left out of the shares used here."
+        if shares.has_outside and an.case.outside == "exclude"
+        else ""
+    )
     return (
         '<section id="screens"><div class="kicker">Structural screens</div>'
         f"<h2>{escape(head)}</h2>"
         "<table class='wrap'><thead><tr><th>Rule set</th><th>Reading</th><th>Basis</th></tr></thead>"
         f"<tbody>{''.join(rows)}</tbody></table>"
         "<p class='note'>Screens are first indicators, not findings. The 2023 U.S. presumption "
-        "is rebuttable and not meeting it is no safe harbour; EU paragraph 21 states that its "
-        "levels give rise to no presumption in either direction.</p></section>"
+        f"is rebuttable and not meeting it is no safe harbour. {eu}{lower}{outside}</p></section>"
     )
 
 
@@ -471,6 +549,12 @@ def _market_section(an: Analysis) -> str:
             f"<td>{escape(owners[i])}</td><td class='n'>{m.prices[i]:.2f}</td>"
             f"<td class='n'>{m.shares.values[i]:.1%}</td>"
             f"<td class='n'>{'-' if lerner[i] != lerner[i] else f'{lerner[i]:.1%}'}</td></tr>"
+        )
+    if m.shares.others is not None:
+        price = "" if m.others_price is None else f"{m.others_price:.2f}"
+        body.append(
+            f"<tr><td class='dim'>Other sellers</td><td></td><td class='n dim'>{price}</td>"
+            f"<td class='n dim'>{m.shares.others:.1%}</td><td></td></tr>"
         )
     if m.shares.has_outside:
         body.append(
@@ -503,7 +587,7 @@ def _mc_source(an: Analysis, s: Summary, what: str) -> str:
             "Carlo draws per form; line: their median"
         )
         key += (
-            "; ensemble: all forms, equal weight, number at the median. "
+            "; all forms: equal weight per form, number at the median. "
             if s.ensemble_band
             else ". "
         )
@@ -524,22 +608,45 @@ def _price_exhibit(an: Analysis, s: Summary) -> str:
         [(r.label, _avg(r), r.band) for r in ranked],
         s.ensemble_band,
         "Average price change of the merging firms, %",
-        "Predicted price increase by demand form with Monte Carlo bands",
+        "Predicted price change by demand form with Monte Carlo bands",
     )
     title = (
-        f"Predicted price increases range from {_range_text(s.point_range, lambda v: pct(v, signed=False))} "
-        f"across {_count(len(ok))} demand forms"
-        if len(ok) > 1
-        else f"Predicted price increase of {pct(_avg(ok[0]), signed=False)}"
+        f"The merging firms' prices {_move(s.point_range)} on average, depending on the demand form"
+        if len(ok) > 1 and round(s.point_range[0], 3) != round(s.point_range[1], 3)
+        else f"The merging firms' prices {_move(s.point_range)} on average"
     )
     return _exhibit(
         1,
         "Price effects",
         title,
-        f"Average price increase of {names} by demand form, %",
+        f"Average price change of {names} by demand form, %"
+        + (f", {_saving_clause(case)}" if case.efficiency > 0 else ""),
         chart,
-        _mc_source(an, s, "The spread between forms is model risk."),
+        _mc_source(an, s, "The spread between demand forms is model risk."),
     )
+
+
+def _drawn_inputs(case: Case) -> str:
+    """The inputs that the Monte Carlo draws vary for the demand forms of this case."""
+    priors, kinds = case.priors, {m.kind for m in case.models}
+    out = []
+    if priors.margin_halfwidth > 0:
+        out.append(f"margins (+/-{100 * priors.margin_halfwidth:.0f} percentage points)")
+    if priors.sigma_range is not None and "nested_logit" in kinds:
+        lo, hi = priors.sigma_range
+        out.append(f"the nesting parameter ({lo:g} to {hi:g})")
+    if priors.market_elasticity_range is not None:
+        lo, hi = priors.market_elasticity_range
+        if case.market.market_elasticity is not None:
+            out.append(f"the market elasticity ({lo:.3g} to {hi:.3g})")
+        elif "pcaids" in kinds:
+            out.append(f"the PCAIDS market elasticity ({lo:.3g} to {hi:.3g})")
+    if priors.outside_share_range is not None and kinds - {"pcaids", "logit_alm"}:
+        lo, hi = priors.outside_share_range
+        out.append(f"the outside share ({lo:.1%} to {hi:.1%})")
+    if priors.diversion_concentration is not None and "linear" in kinds:
+        out.append("the diversion ratios of linear demand")
+    return f" over {join_names(out)}" if out else ", with every input at its base value"
 
 
 def _effects_section(an: Analysis, s: Summary) -> str:
@@ -548,7 +655,7 @@ def _effects_section(an: Analysis, s: Summary) -> str:
     party_names = [case.market.labels[i] for i in sim.parties]
     if not any(r.status == "ok" for r in s.rows):
         failed = "".join(
-            f"<tr><td>{escape(r.label)}</td><td class='dim'>{escape(r.status.replace('_', ' '))}: "
+            f"<tr><td>{escape(r.label)}</td><td class='dim'>{escape(status_words(r.status))}: "
             f"{escape(r.message or '')}</td></tr>"
             for r in s.rows
         )
@@ -565,7 +672,7 @@ def _effects_section(an: Analysis, s: Summary) -> str:
         if r.status != "ok":
             body.append(
                 f"<tr><td>{escape(r.label)}</td><td colspan='{len(party_names) + 3}' "
-                f"class='dim'>{escape(r.status.replace('_', ' '))}: {escape(r.message or '')}</td></tr>"
+                f"class='dim'>{escape(status_words(r.status))}: {escape(r.message or '')}</td></tr>"
             )
             continue
         cells = "".join(f"<td class='n'>{pct(x)}</td>" for x in r.party_changes)
@@ -581,18 +688,17 @@ def _effects_section(an: Analysis, s: Summary) -> str:
     if s.ensemble_band:
         b = s.ensemble_band
         body.append(
-            f"<tr class='total'><td>Ensemble (equal weight per form)</td>"
+            f"<tr class='total'><td>All forms (equal weight)</td>"
             f"<td colspan='{len(party_names) + 2}'></td>"
             f"<td class='n'>{100 * b[0]:.1f} to {100 * b[2]:.1f}% (median {100 * b[1]:.1f}%)</td></tr>"
         )
+    sentence = elasticity_sentence(an, s.rows)
     mc_note = ""
     if s.mc_draws:
         share = s.failure_share or 0.0
         mc_note = (
-            f"<p class='note'>Bands: {s.mc_draws:,} Monte Carlo draws per demand form over margins "
-            f"(+/-{100 * case.priors.margin_halfwidth:.0f} percentage points), the nesting "
-            "parameter, the PCAIDS market elasticity and linear-demand diversion ratios as stated "
-            f"under assumptions. {share:.1%} of draws could not be calibrated or failed the solver "
+            f"<p class='note'>Bands: {s.mc_draws:,} Monte Carlo draws per demand form"
+            f"{_drawn_inputs(case)}. {share:.1%} of draws could not be calibrated or failed the solver "
             "gate (first-order-condition residual below 1e-10); they are counted and excluded, so "
             "the bands are conditional on inputs that can be calibrated. Counts by form are listed "
             "under diagnostics.</p>"
@@ -603,7 +709,10 @@ def _effects_section(an: Analysis, s: Summary) -> str:
         + head
         + "<th class='n'>Average</th><th class='n'>First-order approx.</th>"
         "<th class='n'>Monte Carlo 5-95%</th></tr></thead>"
-        f"<tbody>{''.join(body)}</tbody></table>" + mc_note + "</section>"
+        f"<tbody>{''.join(body)}</tbody></table>"
+        + mc_note
+        + (f"<p class='note'>{escape(sentence)}</p>" if sentence else "")
+        + "</section>"
     )
 
 
@@ -623,10 +732,11 @@ def _synergy_exhibit(an: Analysis, s: Summary) -> str:
         "Compensating marginal cost reduction by demand form with Monte Carlo bands",
     )
     title = (
-        f"Keeping prices flat takes marginal-cost savings of "
+        f"Keeping prices flat takes average marginal-cost savings of "
         f"{_range_text(s.cmcr_range, lambda v: pct(v, signed=False))}, depending on the demand form"
         if len(ok) > 1 and s.cmcr_range[0] != s.cmcr_range[1]
-        else f"Keeping prices flat takes marginal-cost savings of {pct(top.cmcr_average, signed=False)}"
+        else "Keeping prices flat takes average marginal-cost savings of "
+        f"{pct(top.cmcr_average, signed=False)}"
     )
     return _exhibit(
         2,
@@ -651,21 +761,27 @@ def _synergy_section(an: Analysis, s: Summary) -> str:
             if r.cmcr_band is None
             else f"{100 * r.cmcr_band[0]:.1f} to {100 * r.cmcr_band[2]:.1f}%"
         )
+        each = "".join(f"<td class='n'>{pct(x, signed=False)}</td>" for x in r.cmcr)
         body.append(
-            f"<tr><td>{escape(r.label)}</td><td class='n'>{pct(r.cmcr_average, signed=False)}</td>"
+            f"<tr><td>{escape(r.label)}</td>{each}"
+            f"<td class='n'><b>{pct(r.cmcr_average, signed=False)}</b></td>"
             f"<td class='n'>{band}</td>"
             f"<td class='n'>{_amount(case, r.synergy_total)}</td></tr>"
         )
     unit = _unit(case)
+    heads = "".join(
+        f"<th class='n'>{escape(case.market.labels[i])}</th>" for i in an.simulation.parties
+    )
     rng_c = _range_text(s.cmcr_range, lambda v: pct(v, signed=False))
     rng_s = _range_text(s.synergy_range, lambda v: _amount(case, v))
     return (
         '<section id="synergies" style="margin-top:40px"><h3>Synergies by demand form</h3>'
         "<p>The compensating marginal cost reduction (CMCR, Werden 1996) is the cost saving on the "
         "merging products that makes the pre-merger prices again a post-merger equilibrium. "
-        f"Across demand forms it is <b>{rng_c}</b> of marginal cost, equivalent to "
-        f"<b>{rng_s}</b> ({escape(unit)}).</p>"
-        "<table class=\"fit\"><thead><tr><th>Demand form</th><th class='n'>CMCR (average)</th>"
+        f"Averaged over the merging products by sales it is <b>{rng_c}</b> of marginal cost across "
+        f"the demand forms, equivalent to <b>{rng_s}</b> ({escape(unit)}).</p>"
+        f'<table class="fit"><thead><tr><th>Demand form</th>{heads}'
+        "<th class='n'>Average CMCR</th>"
         "<th class='n'>Monte Carlo 5-95%</th>"
         f"<th class='n'>Synergies, {escape(unit)}</th></tr></thead>"
         f"<tbody>{''.join(body)}</tbody></table>"
@@ -727,7 +843,7 @@ def _breakeven_section(an: Analysis, r: SensitivityReport) -> str:
     for b in r.breakeven:
         if b.status == "calibration_failed":
             continue
-        saving = pct(b.saving, signed=False) if b.ok else b.status.replace("_", " ")
+        saving = pct(b.saving, signed=False) if b.ok else status_words(b.status)
         prices = (
             "-"
             if b.price_change is None
@@ -743,6 +859,11 @@ def _breakeven_section(an: Analysis, r: SensitivityReport) -> str:
         )
     if not body:
         return ""
+    reasons = "".join(
+        f"<p class='note'>{escape(b.form)}: {escape(b.message)}.</p>"
+        for b in r.breakeven
+        if b.message and b.status != "calibration_failed"
+    )
     return (
         '<section id="breakeven" style="margin-top:40px"><h3>Break-even efficiency</h3>'
         "<p>One marginal-cost saving for all merging products at which their average price does "
@@ -754,7 +875,7 @@ def _breakeven_section(an: Analysis, r: SensitivityReport) -> str:
         f"<th class='n'>{escape(_unit(case)) if case.market.revenue is not None else '% of sales'}"
         "</th><th class='n'>CMCR (average)</th>"
         "<th class='n'>Prices at break-even</th></tr></thead>"
-        f"<tbody>{''.join(body)}</tbody></table></section>"
+        f"<tbody>{''.join(body)}</tbody></table>{reasons}</section>"
     )
 
 
@@ -775,7 +896,7 @@ def _welfare_section(an: Analysis, s: Summary) -> str:
     harm = ""
     if s.harm_range and case.market.revenue is not None:
         rng = _range_text(s.harm_range, lambda v: money(v, case.currency, case.revenue_unit))
-        harm = f"Consumer harm is {rng} {escape(case.period)} before any efficiencies"
+        harm = f"Consumer harm is {rng} {escape(case.period)}, {_saving_clause(case)}"
     return (
         '<section id="welfare"><div class="kicker">Consumer and producer surplus</div>'
         f"<h2>{harm or 'Consumer and producer surplus'}</h2>"
@@ -784,9 +905,10 @@ def _welfare_section(an: Analysis, s: Summary) -> str:
         "<th class='n'>Change in variable profit of the parties</th></tr></thead>"
         f"<tbody>{''.join(body)}</tbody></table>"
         "<p class='note'>Consumer harm is the compensating variation of the post-merger price "
-        "change: closed form for logit, nested logit and CES; a Marshallian path integral for "
-        "linear and PCAIDS, which is exact only without income effects. Variable profit is "
-        "(p - c) q with the demand form's own implied costs.</p></section>"
+        f"change{_gain_note(s)}. It is exact for logit, nested logit and CES with an outside good; "
+        "for linear demand, PCAIDS and CES with a market elasticity it is exact if income effects "
+        "are absent and approximate otherwise. Variable profit is (p - c) q with the demand form's "
+        "own implied costs.</p></section>"
     )
 
 
@@ -818,18 +940,21 @@ def _hm_section(an: Analysis, s: Summary) -> str:
             if passes > 1
             else f"Only one {of} supports {market} as a relevant market"
         )
+    tested = [case.market.labels[i] for i in case.hm_products if i in an.simulation.parties]
+    which = escape(tested[0]) if len(tested) == 1 else f"{' or '.join(map(escape, tested))}"
     return (
         '<section id="hm"><div class="kicker">Hypothetical monopolist test</div>'
         f"<h2>{escape(head)}</h2>"
         f"<p>Would a hypothetical monopolist of {escape(market)} together profitably raise the "
-        f"price of at least one product by {pct(case.ssnip, 0, signed=False)} (other prices held "
-        "fixed)?</p>"
+        f"price of {which} by {pct(case.ssnip, 0, signed=False)} (other prices held fixed)?</p>"
         '<table class="fit"><thead><tr><th>Demand form</th>'
         "<th class='n'>Profit-maximising increase</th>"
         "<th>Candidate market</th><th class='n'>Actual vs critical loss (uniform SSNIP)</th></tr>"
         f"</thead><tbody>{''.join(body)}</tbody></table>"
-        "<p class='note'>Passing means the candidate set is a relevant market in the sense of "
-        "section 4.1 of the 2010 U.S. Guidelines under that demand form.</p></section>"
+        "<p class='note'>The test is that of section 4.1.1 of the 2010 U.S. guidelines: a small but "
+        "significant price increase on at least one product in the market, including at least one "
+        "product sold by one of the merging firms. The increase shown is the largest among the "
+        "products of the merging firms.</p></section>"
     )
 
 
@@ -875,9 +1000,17 @@ def _assumptions_section(an: Analysis) -> str:
         "<li>Static Nash-Bertrand pricing by multi-product firms with constant marginal cost; "
         "marginal costs are recovered from pre-merger first-order conditions. Post-merger prices "
         "are accepted only if the first-order conditions hold to a residual below 1e-10.</li>"
-        "<li>Each demand form is calibrated to the same prices, shares and margins. They agree on "
-        "the pre-merger point and differ in curvature and substitution patterns, so the spread is "
-        "functional-form risk, not sampling error.</li>"
+        "<li>Each demand form is calibrated to the same prices, shares and margins"
+        + (
+            " and to the same market elasticity. They differ in curvature"
+            if case.market.market_elasticity is not None
+            else ". They agree on the pre-merger point, but imply different market elasticities "
+            "and differ in curvature"
+        )
+        + " and substitution patterns, so the spread is functional-form risk, not sampling "
+        "error.</li>"
+        "<li>Without nests, customers who leave a product spread over the others in proportion to "
+        "market shares. Other sellers and the outside good keep their prices.</li>"
         "<li>Predictions are model-based. They exclude entry, repositioning, coordinated effects, "
         "bargaining and dynamic or non-price effects, and they are sensitive to the definition of "
         "the outside good and to the margins.</li>"
@@ -894,6 +1027,7 @@ def _summary_section(an: Analysis, s: Summary) -> str:
     words = {
         "presumed_harmful": "presumption triggered",
         "possible_dominance": "may indicate dominance",
+        "no_indicator": "no indicator of absence of concerns",
         "warrants_scrutiny": "warrants scrutiny",
         "unlikely_concerns": "concerns unlikely",
         "no_presumption": "no presumption",
@@ -908,7 +1042,7 @@ def _summary_section(an: Analysis, s: Summary) -> str:
     ]
     if pr:
         band = (
-            f" Allowing for unobserved inputs, the 5th to 95th percentile across forms is "
+            f" Allowing for unobserved inputs, the 5th to 95th percentile of all forms is "
             f"{pct(s.ensemble_band[0])} to {pct(s.ensemble_band[2])} (median {pct(s.ensemble_band[1])})."
             if s.ensemble_band
             else ""
@@ -916,9 +1050,10 @@ def _summary_section(an: Analysis, s: Summary) -> str:
         rows.append(
             (
                 "Price effect",
-                f"The merging firms' prices rise by <b>{_range_text(pr, pct)}</b> on average across "
+                f"The merging firms' prices {_move(pr, bold=True)} on average across "
                 f"{_count(len([r for r in s.rows if r.status == 'ok']))} demand forms calibrated "
-                f"to the same data.{band}",
+                f"to the same data"
+                f"{', ' + _saving_clause(case) if case.efficiency > 0 else ''}.{band}",
             )
         )
     if cr:
@@ -932,8 +1067,8 @@ def _summary_section(an: Analysis, s: Summary) -> str:
             (
                 "Synergies to offset",
                 "Keeping prices flat requires marginal-cost savings of "
-                f"<b>{_range_text(cr, lambda v: pct(v, signed=False))}</b> on the merging "
-                f"products{syn}.",
+                f"<b>{_range_text(cr, lambda v: pct(v, signed=False))}</b> on average over the "
+                f"merging products{syn}.",
             )
         )
     if s.harm_range and case.market.revenue is not None:
@@ -942,7 +1077,7 @@ def _summary_section(an: Analysis, s: Summary) -> str:
                 "Consumer harm",
                 "Compensating variation of "
                 f"<b>{_range_text(s.harm_range, lambda v: money(v, case.currency, case.revenue_unit))}</b> "
-                f"{escape(case.period)} before any efficiencies.",
+                f"{escape(case.period)}, {_saving_clause(case)}{_gain_note(s)}.",
             )
         )
     items = "".join(
@@ -962,7 +1097,7 @@ def render_report(an: Analysis, sensitivity: SensitivityReport | None = None) ->
     s = summarize(an)
     sens = sensitivity if sensitivity is not None else case_sensitivity(case)
     eff = (
-        f" &middot; {case.efficiency:.0%} cost saving on the merging products simulated"
+        f" &middot; {case.efficiency:.1%} cost saving on the merging products simulated"
         if case.efficiency > 0
         else ""
     )

@@ -12,12 +12,13 @@ from typing import Any
 import numpy as np
 
 from .errors import EquilibriumNotFound, did_you_mean
+from .formatting import join_names
 from .market import Market
 from .metrics import HMTest, hypothetical_monopolist_test
-from .screens import RULESETS
+from .screens import ALL_RULESETS, RULESETS
 from .simulate import MODEL_KINDS, ModelSpec, SimulationResult, simulate_merger
 from .uncertainty import MonteCarloResult, Priors, run_monte_carlo
-from .units import Margins, Ownership, Shares
+from .units import Margins, Ownership, ShareBasis, Shares
 
 
 class CaseError(ValueError):
@@ -61,7 +62,15 @@ CASE_KEYS: dict[str, tuple[str, ...]] = {
         "source",
         "disclaimer",
     ),
-    "market": ("share_basis", "revenue", "outside_share", "outside_price"),
+    "market": (
+        "share_basis",
+        "revenue",
+        "other_sellers",
+        "other_sellers_price",
+        "outside_share",
+        "outside_price",
+        "market_elasticity",
+    ),
     "products": ("name", "owner", "price", "share", "margin", "margin_absolute", "nest"),
     "merger": ("parties", "efficiency"),
     "models": ("include", *MODEL_KINDS),
@@ -89,7 +98,7 @@ CASE_KEYS: dict[str, tuple[str, ...]] = {
 
 @dataclass(frozen=True)
 class Case:
-    """A merger case: market data, merger, demand systems to run and uncertainty ranges."""
+    """A merger case: market data, merger, demand forms to run and uncertainty ranges."""
 
     name: str
     market: Market
@@ -137,15 +146,14 @@ def _check_keys(
         if section == "products":
             where = f"[[products]] entry {name or (index or 0) + 1}"
         what = "key" if section else "section"
-        hint = did_you_mean(key, allowed)
-        if not hint:
-            hint = (
+        homes = [k for k, v in CASE_KEYS.items() if key in v and k]
+        if homes:  # a key of another section beats a similar key of this one
+            shown = "[[products]]" if homes[0] == "products" else f"[{homes[0]}]"
+            hint = f"; '{key}' belongs in {shown}"
+        else:
+            hint = did_you_mean(key, allowed) or (
                 f"; it accepts {', '.join(allowed)}" if allowed else "; this section takes no keys"
             )
-            homes = [k for k, v in CASE_KEYS.items() if key in v and k]
-            if homes:
-                shown = "[[products]]" if homes[0] == "products" else f"[{homes[0]}]"
-                hint = f"; '{key}' belongs in {shown}"
         raise CaseError(f"unknown {what} '{key}' in {where}{hint}", section, key, index)
     return table
 
@@ -262,6 +270,8 @@ def _parse_market(mk: dict[str, Any], products: list[dict[str, Any]]) -> Market:
         with _At("products", "share", i):
             share = _num(_require(p, "share", "products", i), f"share of {p['name']}")
             shares_v.append(_fraction(share, f"share of {p['name']}", "products", "share", i))
+            if not share > 0:
+                raise CaseError(f"share of {p['name']} is {share:g}; shares must be positive")
         if "margin" in p and "margin_absolute" in p:
             raise CaseError(
                 f"product {p['name']!r}: give either margin or margin_absolute",
@@ -294,20 +304,22 @@ def _parse_market(mk: dict[str, Any], products: list[dict[str, Any]]) -> Market:
         raise CaseError(
             f"share_basis must be 'revenue' or 'quantity', got '{basis}'", "market", "share_basis"
         )
-    outside_key = "outside_share" if "outside_share" in mk else None
-    with _At("market", outside_key, prefix="shares: "):
-        if outside_key:
-            outside = _fraction(
-                _num(mk["outside_share"], "outside_share"), "outside_share", "market", outside_key
-            )
-            shares = Shares.total(shares_v, basis, outside)
-        elif abs(sum(shares_v) - 1.0) < 1e-8:
-            shares = Shares.within(shares_v, basis)
-        elif sum(shares_v) > 1.0:
-            raise CaseError(f"they sum to {sum(shares_v):g}, which is more than one")
-        else:
-            shares = Shares.total(shares_v, basis)
+    shares = _parse_shares(mk, shares_v, basis)
     owners = [str(p.get("owner", p["name"])) for p in products]
+    numbers: dict[str, float | None] = {}
+    for key in ("revenue", "outside_price", "other_sellers_price", "market_elasticity"):
+        with _At("market", key):
+            numbers[key] = _num(mk[key], key) if key in mk else None
+            value = numbers[key]
+            if value is None:
+                continue
+            if key == "market_elasticity" and not value < 0:
+                raise CaseError(
+                    f"market_elasticity must be negative, got {value:g} (-1: a 1% price increase "
+                    "of all sellers lowers the units sold in the market by 1%)"
+                )
+            if key != "market_elasticity" and not value > 0:
+                raise CaseError(f"{key} must be positive, got {value:g}")
     with _At("market"):
         return Market.build(
             prices,
@@ -315,11 +327,45 @@ def _parse_market(mk: dict[str, Any], products: list[dict[str, Any]]) -> Market:
             Margins.lerner(margins),
             owners,
             names,
-            revenue=_num(mk["revenue"], "revenue") if "revenue" in mk else None,
-            outside_price=_num(mk["outside_price"], "outside_price")
-            if "outside_price" in mk
-            else None,
+            revenue=numbers["revenue"],
+            outside_price=numbers["outside_price"],
+            others_price=numbers["other_sellers_price"],
+            market_elasticity=numbers["market_elasticity"],
         )
+
+
+def _parse_shares(mk: dict[str, Any], values: list[float], basis: str) -> Shares:
+    """Product shares together with those of other sellers and of the outside good."""
+    given: dict[str, float] = {}
+    for key in ("other_sellers", "outside_share"):
+        if key in mk:
+            with _At("market", key):
+                given[key] = _fraction(_num(mk[key], key), key, "market", key)
+                if not 0 < given[key] < 1:
+                    raise CaseError(f"{key} must lie between 0 and 1, got {given[key]:g}")
+    if "outside_share" in given and "market_elasticity" in mk:
+        raise CaseError(
+            "give either outside_share or market_elasticity; with shares, prices and a margin, "
+            "each of the two determines the other",
+            "market",
+            "market_elasticity",
+        )
+    others, outside = given.get("other_sellers"), given.get("outside_share")
+    total = sum(values) + sum(given.values())
+    at = next((k for k in ("outside_share", "other_sellers", "market_elasticity") if k in mk), None)
+    with _At("market", at, prefix="shares: "):
+        if abs(total - 1.0) < 1e-8:
+            return Shares(np.asarray(values), ShareBasis(basis), outside, others)
+        parts = ["the products", *given]
+        what = join_names(parts)
+        if total > 1.0 or outside is not None:
+            raise CaseError(f"{what} must sum to 1, but they sum to {total:g}")
+        if others is not None or "market_elasticity" in mk:
+            raise CaseError(
+                f"{what} sum to {total:g}; state the missing {1 - total:.4g} as "
+                + ("outside_share" if others is not None else "other_sellers")
+            )
+        return Shares.total(values, basis)
 
 
 def _parse_merger(data: dict[str, Any], market: Market) -> tuple[tuple[str, ...], Ownership, float]:
@@ -359,20 +405,20 @@ def _parse_models(
     include = cfg_all.get("include", ["logit", "nested_logit", "ces", "linear", "pcaids"])
     if not isinstance(include, list) or not include:
         raise CaseError(
-            f"[models] include must list at least one demand model of {', '.join(MODEL_KINDS)}",
+            f"[models] include must list at least one demand form of {', '.join(MODEL_KINDS)}",
             "models",
             "include",
         )
     for kind in include:
         if kind not in MODEL_KINDS:
             raise CaseError(
-                f"unknown demand model '{kind}'{did_you_mean(kind, MODEL_KINDS)}"
+                f"unknown demand form '{kind}'{did_you_mean(kind, MODEL_KINDS)}"
                 f" (choose from {', '.join(MODEL_KINDS)})",
                 "models",
                 "include",
             )
     if len(set(include)) != len(include):
-        raise CaseError("[models] include lists a demand model twice", "models", "include")
+        raise CaseError("[models] include lists a demand form twice", "models", "include")
     names = list(market.labels)
     specs: list[ModelSpec] = []
     for kind in include:
@@ -433,9 +479,23 @@ def _parse_pcaids(cfg: dict[str, Any], names: list[str], market: Market) -> Mode
             own_elasticity=_num(cfg["own_elasticity"], "own_elasticity")
             if "own_elasticity" in cfg
             else None,
-            market_elasticity=_num(cfg.get("market_elasticity", -1.0), "market_elasticity"),
+            market_elasticity=_pcaids_market_elasticity(cfg, market),
             known_index=idx,
         )
+
+
+def _pcaids_market_elasticity(cfg: dict[str, Any], market: Market) -> float:
+    common = market.market_elasticity
+    key = "market_elasticity"
+    own = _num(cfg[key], key) if key in cfg else None
+    if own is not None and not own < 0:
+        raise CaseError(f"market_elasticity must be negative, got {own:g}")
+    if own is not None and common is not None and own != common:
+        raise CaseError(
+            f"market_elasticity is {own:g} here and {common:g} in [market]; the one in [market] "
+            "holds for every demand form, so drop this one"
+        )
+    return next(x for x in (common, own, -1.0) if x is not None)
 
 
 def _parse_priors(unc: dict[str, Any], market: Market) -> Priors:
@@ -452,8 +512,24 @@ def _parse_priors(unc: dict[str, Any], market: Market) -> Priors:
             outside_share_range=_range(unc, "outside_share_range"),
         )
         if priors.outside_share_range is not None and not market.shares.has_outside:
-            raise CaseError("outside_share_range needs an outside_share in [market]")
+            raise CaseError(
+                "outside_share_range needs an outside_share in [market]"
+                + (
+                    "; with market_elasticity, vary that with market_elasticity_range"
+                    if market.market_elasticity is not None
+                    else ""
+                )
+            )
     return priors
+
+
+def _parse_notes(data: dict[str, Any]) -> tuple[str, ...]:
+    notes = _section(data, "assumptions").get("notes", [])
+    if isinstance(notes, str):
+        return (notes,)
+    if not isinstance(notes, list) or not all(isinstance(n, str) for n in notes):
+        raise CaseError("notes must be a list of texts in quotes", "assumptions", "notes")
+    return tuple(notes)
 
 
 def parse_case(data: dict[str, Any]) -> Case:
@@ -462,8 +538,8 @@ def parse_case(data: dict[str, Any]) -> Case:
     meta = _section(data, "case")
     if "market" not in data:
         raise CaseError(
-            "missing 'market' section: add [market] with share_basis and, if other sellers "
-            "exist, outside_share"
+            "missing 'market' section: add [market] with share_basis and, if the products do not "
+            "cover the whole market, other_sellers or outside_share"
         )
     mk = _section(data, "market")
     products = _parse_products(data)
@@ -479,14 +555,16 @@ def parse_case(data: dict[str, Any]) -> Case:
             raise CaseError(f"draws must be 0 (no Monte Carlo bands) or positive, got {draws}")
     with _At("uncertainty", "seed"):
         seed = _int(unc.get("seed", 1), "seed")
+        if seed < 0:
+            raise CaseError(f"seed must be 0 or a positive number, got {seed}")
 
     screens_cfg = _section(data, "screens")
     rulesets = tuple(_names(screens_cfg.get("rulesets", list(RULESETS)), "rulesets", "screens"))
     for r in rulesets:
-        if r not in RULESETS:
+        if r not in ALL_RULESETS:
             raise CaseError(
-                f"unknown rule set '{r}'{did_you_mean(r, RULESETS)} "
-                f"(choose from {', '.join(RULESETS)})",
+                f"unknown rule set '{r}'{did_you_mean(r, ALL_RULESETS)} "
+                f"(choose from {', '.join(ALL_RULESETS)})",
                 "screens",
                 "rulesets",
             )
@@ -515,6 +593,14 @@ def parse_case(data: dict[str, Any]) -> Case:
         if not sel:
             raise CaseError("hypothetical_monopolist products is empty", where, "products")
         hm_products = tuple(names.index(s) for s in sel)
+        merging = np.flatnonzero(market.ownership.merging_products(post)).tolist()
+        if not set(merging) & set(hm_products):
+            raise CaseError(
+                "the hypothetical monopolist must own a product of a merging firm (section 4.1.1 "
+                f"of the 2010 guidelines): one of {_quoted(names[i] for i in merging)}",
+                where,
+                "products",
+            )
         with _At(where, "ssnip"):
             ssnip = _num(hm.get("ssnip", 0.05), "ssnip")
             if not 0 < ssnip < 1:
@@ -540,7 +626,7 @@ def parse_case(data: dict[str, Any]) -> Case:
         seed=seed,
         hm_products=hm_products,
         ssnip=ssnip,
-        notes=tuple(str(n) for n in _section(data, "assumptions").get("notes", [])),
+        notes=_parse_notes(data),
     )
 
 
@@ -630,6 +716,7 @@ def analyze(case: Case, draws: int | None = None, seed: int | None = None) -> An
                         o.calibration.costs,
                         np.asarray(case.hm_products),
                         ssnip=case.ssnip,
+                        merging=sim.parties,
                     )
                 except EquilibriumNotFound:
                     continue

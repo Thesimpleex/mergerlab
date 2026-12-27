@@ -5,7 +5,7 @@ name (or with `-`) the document goes to standard output and nothing else does; m
 standard error. With a file name the document is written there and the normal output is printed.
 
 ```
-mergerlab quick --shares 30 25 20 15 --merge 1 2 --margin 40 --json
+mergerlab quick --shares 30 25 25 20 --merge 1 2 --margin 40 --json
 mergerlab simulate my_case.toml --json results.json
 ```
 
@@ -32,7 +32,8 @@ mergerlab simulate my_case.toml --json results.json
 
 - `shares[]`: as given, as fractions
 - `merge[]`: positions of the merging firms, counted from 1
-- `outside_share`: remainder of the shares, treated as many small sellers; `null` if they sum to one
+- `other_sellers`: remainder of the shares, held by sellers of unknown size; `null` if they sum to
+  one
 - `concentration`: block **concentration**
 - `screens[]`: block **screens**
 
@@ -41,8 +42,11 @@ mergerlab simulate my_case.toml --json results.json
 Also the output of `demo`.
 
 - `case`: block **case**
-- `market.share_basis` (`revenue` or `quantity`), `market.outside_share`, `market.outside_price`,
-  `market.revenue` (sales of the listed products)
+- `market.share_basis` (`revenue` or `quantity`), `market.revenue` (sales of the listed products)
+- `market.other_sellers`: share of sellers in the market that are not listed, `null` if there are none
+- `market.outside_share`, `market.outside_price`: the outside good, `null` if none is stated
+- `market.market_elasticity`: elasticity that every demand form is calibrated to, `null` if an outside
+  share is used instead
 - `market.products[].name`, `market.products[].owner`, `market.products[].price`,
   `market.products[].share`
 - `market.products[].margin`: Lerner margin as given, `null` where none was stated
@@ -50,9 +54,14 @@ Also the output of `demo`.
 - `concentration`: block **concentration**
 - `screens[]`: block **screens**
 - `forms[].kind`, `forms[].label`: demand form, as an identifier and as a name
-- `forms[].status` (`ok`, `calibration_failed` or `solver_failed`), `forms[].message`
+- `forms[].status`: `ok`; `calibration_failed`, the inputs do not fit the demand form;
+  `solver_failed`, no prices satisfy the first-order conditions; `corner_solution`, a product would be
+  withdrawn from sale; `metrics_failed`, prices were found but not the measures derived from them
+- `forms[].message`: the reason if the status is not `ok`
 - `forms[].average_price_change`: merging firms' products, weighted by pre-merger revenue
 - `forms[].price_change.{name}`: each product, rivals included
+- `forms[].implied_market_elasticity`: change in % of the units all listed products sell if their
+  prices rise together by 1% and nobody else's do; the market elasticity if there are no other sellers
 - `forms[].first_order_average`: first-order approximation of the average
 - `forms[].price_band.p05`, `forms[].price_band.p50`, `forms[].price_band.p95`: quantiles of the
   average over the Monte Carlo draws
@@ -67,7 +76,8 @@ Also the output of `demo`.
 - `forms[].foc_residual`: scaled first-order-condition residual of the solution
 - `forms[].monte_carlo.ok`, `forms[].monte_carlo.calibration_failed`,
   `forms[].monte_carlo.solver_failed`: number of draws by outcome
-- `forms[].hypothetical_monopolist.passes`, `forms[].hypothetical_monopolist.max_price_increase`
+- `forms[].hypothetical_monopolist.passes`, `forms[].hypothetical_monopolist.max_price_increase`:
+  the largest increase among the products of the merging firms
 - `forms[].notes[]`: assumptions made in the calibration
 - `ensemble.price_band.p05`, `ensemble.price_band.p50`, `ensemble.price_band.p95`: all demand forms
   with equal weight
@@ -85,7 +95,7 @@ With `--draws 0` the bands and the `monte_carlo` objects are `null`. Without a
 Every key of **simulate** (no bands are drawn), and:
 
 - `assumptions[].topic`, `assumptions[].text`: what was filled in
-- `not_identified[].forms`, `not_identified[].reason`: demand forms left out, and why
+- `needs_assumption[].forms`, `needs_assumption[].what`: demand forms left out, and what they need
 
 ## sensitivity
 
@@ -102,9 +112,10 @@ Every key of **simulate** (no bands are drawn), and:
   `rows[].high.message`, `rows[].high.limit_value`, `rows[].high.limit_average_price_change`
 - `rows[].swing`: largest minus smallest effect; rows are sorted by it
 - `break_even[].kind`, `break_even[].label`
-- `break_even[].status` (`ok`, `calibration_failed`, `solver_failed` or `not_reachable`),
-  `break_even[].message`
-- `break_even[].average_price_change_without_saving`
+- `break_even[].status` (`ok`, `calibration_failed`, `solver_failed`, `corner_solution` or
+  `not_reachable`), `break_even[].message`
+- `break_even[].average_price_change_without_saving`: `null`, with the reason in `message`, if the
+  merger has no result without a saving
 - `break_even[].uniform_saving`, `break_even[].uniform_saving_amount`,
   `break_even[].uniform_saving_share_of_sales`: one saving for all merging products that leaves their
   average price unchanged
@@ -142,9 +153,9 @@ Every key of **simulate** (no bands are drawn), and:
 
 ### screens
 
-- `ruleset` (`us2023`, `us2010` or `eu2004`), `name`
-- `status`: `presumed_harmful`, `possible_dominance`, `warrants_scrutiny`, `no_presumption` or
-  `unlikely_concerns`
+- `ruleset` (`us2023`, `us2010`, `eu2026` or `eu2004`), `name`
+- `status`: `presumed_harmful`, `possible_dominance`, `warrants_scrutiny`, `no_presumption`,
+  `unlikely_concerns` or `no_indicator` (no indicator of absence of concerns, EU 2026)
 - `summary`, `citation`: reason for the reading, and where the guideline states it
 
 ### outcome

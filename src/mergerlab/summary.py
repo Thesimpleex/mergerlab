@@ -35,6 +35,8 @@ class ModelRow:
     margin_residual: float | None = None
     notes: tuple[str, ...] = ()
     hm: HMTest | None = None
+    cmcr: tuple[float, ...] = ()
+    market_elasticity: float | None = None
 
 
 @dataclass(frozen=True)
@@ -69,7 +71,15 @@ def _row(an: Analysis, o: ModelOutcome) -> ModelRow:
         cb = mc.cmcr_bands(kind)
         cmcr_band = (float(cb[0]), float(cb[1]), float(cb[2])) if np.all(np.isfinite(cb)) else None
     if not o.ok or o.price_change is None or o.cmcr is None or o.calibration is None:
-        return ModelRow(kind, o.spec.label, o.status, o.message, band=band, cmcr_band=cmcr_band)
+        return ModelRow(
+            kind,
+            o.spec.label,
+            o.status,
+            o.message,
+            band=band,
+            cmcr_band=cmcr_band,
+            market_elasticity=o.implied_market_elasticity,
+        )
     outsiders = [i for i in range(len(o.price_change)) if i not in idx]
     harm_share = (
         o.consumer_harm / sim.market.inside_revenue if o.consumer_harm is not None else None
@@ -96,7 +106,31 @@ def _row(an: Analysis, o: ModelOutcome) -> ModelRow:
         o.calibration.max_margin_residual,
         o.calibration.notes,
         an.hypothetical_monopolist.get(kind),
+        tuple(float(o.cmcr.relative[i]) for i in idx),
+        o.implied_market_elasticity,
     )
+
+
+def elasticity_sentence(an: Analysis, rows: list[ModelRow]) -> str | None:
+    """What the demand forms imply for the market as a whole, in one or two sentences."""
+    market = an.case.market
+    found = [(r.label, r.market_elasticity) for r in rows if r.market_elasticity is not None]
+    if not found:
+        return None
+    others = market.shares.others is not None
+    what = "the units all listed products sell if their prices rise together by 1%" + (
+        " while other sellers keep theirs" if others else ""
+    )
+    if market.market_elasticity is not None:
+        text = f"Market elasticity: {market.market_elasticity:.4g} under every demand form"
+        if not others:
+            return text + "."
+        values = [f"{v:.2f}" for _, v in found]
+        same = len(set(values)) == 1
+        shown = values[0] if same else ", ".join(f"{k} {v:.2f}" for k, v in found)
+        return f"{text}, other sellers included. For the listed products alone: {shown}."
+    shown = ", ".join(f"{k} {v:.2f}" for k, v in found)
+    return f"Implied market elasticity: {shown} (change in % of {what})."
 
 
 def summarize(an: Analysis) -> Summary:

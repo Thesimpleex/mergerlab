@@ -18,8 +18,10 @@ disclaimer = "Hypothetical example. Model output, not legal, antitrust or invest
 [market]
 share_basis = "revenue"      # "revenue" or "quantity": what the shares below are shares of
 revenue = 500.0              # annual sales of the listed products, in revenue_unit; optional
-outside_share = 0.20         # everything customers buy instead; drop it if shares sum to one
+outside_share = 0.20         # outside good: alternatives outside the market. If unknown, write
+                             # market_elasticity = -1.0 instead and let the shares sum to one
 outside_price = 2.0          # its price; needed to convert between revenue and unit shares
+# other_sellers = 0.05       # sellers in the market that are not listed below, if any
 
 # One block per product. A firm with several products repeats its name under owner.
 [[products]]
@@ -78,8 +80,8 @@ outside_share_range = [0.10, 0.30]
 diversion_concentration = 30.0   # spread of linear-demand diversion; larger is tighter
 
 [screens]
-rulesets = ["us2023", "us2010", "eu2004"]
-outside = "atomistic"        # "exclude" computes the HHI without the outside good
+rulesets = ["us2023", "us2010", "eu2026"]   # "eu2004": EU mergers notified before 2027
+outside = "exclude"          # HHI without the outside good, which is no part of the market
 
 [hypothetical_monopolist]    # is this set of products a relevant market? optional
 products = ["Alpha", "Beta"]

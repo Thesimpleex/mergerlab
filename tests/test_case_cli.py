@@ -51,7 +51,7 @@ def test_parse_minimal_case():
         (lambda d: d["merger"].update(parties=["A", "Z"]), "unknown owner"),
         (lambda d: d["market"].update(share_basis="volume"), "share_basis"),
         (lambda d: d["market"].update(outside_share=0.5), "sum to 1"),
-        (lambda d: d["models"].update(include=["translog"]), "unknown demand model"),
+        (lambda d: d["models"].update(include=["translog"]), "unknown demand form"),
         (
             lambda d: d["products"][0].update(margin_absolute=0.2),
             "either margin or margin_absolute",
@@ -71,7 +71,7 @@ def test_case_errors_are_explicit(mutate, message):
 
 def test_invalid_toml_is_a_case_error(tmp_path):
     bad = tmp_path / "bad.toml"
-    bad.write_text("this is = = not toml")
+    bad.write_text("this is = = not toml", encoding="utf-8")
     with pytest.raises(CaseError, match="invalid TOML"):
         load_case(bad)
 
@@ -115,7 +115,7 @@ def test_report_is_self_contained_and_numbers_match_summary():
 
 def _write_case(tmp_path, text):
     path = tmp_path / "case.toml"
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     return path
 
 
@@ -196,7 +196,7 @@ def test_cli_prints_failure_reasons_and_exits_one_when_no_form_calibrates(tmp_pa
     assert code == 1
     assert "outside_price" in out.out
     assert "no demand form could be calibrated" in out.err
-    html = memo.read_text()
+    html = memo.read_text(encoding="utf-8")
     assert "Across demand forms it is" not in html
     assert "<b>-</b>" not in html
 
@@ -240,11 +240,12 @@ def test_cli_screen_rejects_inconsistent_input(argv, message, capsys):
     assert "list index" not in err
 
 
-def test_cli_screen_says_when_it_infers_an_outside_share(capsys):
+def test_cli_screen_says_when_it_infers_other_sellers(capsys):
     assert main(["screen", "--shares", "40", "30", "20", "--merge", "1", "2"]) == 0
-    assert "remaining 10% is treated as an atomistic outside good" in capsys.readouterr().out
+    out = " ".join(capsys.readouterr().out.split())
+    assert "remaining 10% are other sellers of unknown size" in out and "lower bound" in out
     assert main(["screen", "--shares", "50", "30", "20", "--merge", "1", "2"]) == 0
-    assert "outside good" not in capsys.readouterr().out
+    assert "other sellers" not in capsys.readouterr().out
 
 
 def test_cli_rejects_negative_draws(capsys):
@@ -270,7 +271,7 @@ def test_non_numeric_case_values_are_case_errors_naming_the_key():
 def test_empty_model_list_is_a_case_error():
     data = minimal()
     data["models"] = {"include": []}
-    with pytest.raises(CaseError, match="at least one demand model"):
+    with pytest.raises(CaseError, match="at least one demand form"):
         parse_case(data)
 
 
@@ -292,3 +293,91 @@ def test_memo_of_a_quick_case_names_firms_and_forms_correctly():
     assert "border-left" not in html
     assert 'id="sensitivity-block"' in html and "Break-even efficiency" in html
     assert "$0" not in html  # no revenue: amounts are shares of sales, not zero dollars
+
+
+# ------------------------------------------------------------------------------------- memo
+
+
+def _memo(text, draws=0):
+    import tomllib
+
+    return " ".join(render_report(analyze(parse_case(tomllib.loads(text)), draws=draws)).split())
+
+
+def test_memo_wording_follows_an_assumed_cost_saving():
+    plain = quick_case([40, 35, 25], [2, 3], 30, revenue=100, revenue_unit="million")
+    html = _memo(plain.toml)
+    assert "before any efficiencies" in html and "prices <b>" not in html
+    assert "prices rise by <b>6.8% to 14.9%</b> on average" in html
+    some = _memo(
+        quick_case([40, 35, 25], [2, 3], 30, revenue=100, efficiency=5).toml,
+    )
+    assert "before any efficiencies" not in some
+    assert "after the assumed 5.0% cost saving" in some
+    # a saving above the CMCR lowers prices: no "rise by -..." anywhere
+    large = _memo(quick_case([40, 35, 25], [2, 3], 30, revenue=100, efficiency=25).toml)
+    assert "prices fall by" in large and "a negative value is a gain" in large
+    assert not re.search(r"(rise|increase) (by|of) <?b?>?-", large)
+    near = _memo(quick_case([40, 35, 25], [2, 3], 30, efficiency=17.25).toml)
+    assert "prices stay <b>unchanged</b> on average" in near
+    assert "-0.0" not in near
+
+
+def test_memo_lists_the_inputs_that_were_drawn():
+    heinz = " ".join(render_report(analyze(load_case(EXAMPLE), draws=5)).split())
+    assert (
+        "over margins (+/-10 percentage points), the nesting parameter (0.1 to 0.7), the PCAIDS "
+        "market elasticity (-1.5 to -0.5) and the diversion ratios of linear demand"
+    ) in heinz
+    quick = _memo(quick_case([40, 35, 25], [2, 3], 30).toml, draws=5)
+    assert "over margins (+/-10 percentage points), the market elasticity (-1.5 to -0.5)" in quick
+    assert "nesting parameter (" not in quick and "outside share (" not in quick
+    outside = _memo(quick_case([40, 35, 25], [2, 3], 30, outside_share=10).toml, draws=5)
+    assert (
+        "the PCAIDS market elasticity (-1.5 to -0.5), the outside share (5.0% to 20.0%)" in outside
+    )
+
+
+def test_memo_shows_savings_per_product_and_implied_elasticities():
+    html = " ".join(render_report(analyze(load_case(EXAMPLE), draws=0)).split())
+    assert "Implied market elasticity: Logit -0.11, Nested logit -0.08" in html
+    row = re.search(r"<h3>Synergies by demand form.*?<td>Logit</td>(.*?)</tr>", html)
+    assert row and "7.6%" in row[1] and "8.4%" in row[1] and "<b>8.0%</b>" in row[1]
+    assert "Other sellers" in html and "Outside good</td>" not in html
+    assert "including at least one product sold by one of the merging firms" in html
+
+
+def test_memo_gives_the_reason_where_no_break_even_exists():
+    html = _memo(quick_case([60, 40], [1, 2], 30).toml)
+    assert "no saving below 100% of marginal cost keeps the average price flat" in html
+
+
+def test_notes_may_be_one_text():
+    assert parse_case(minimal(assumptions={"notes": "one text"})).notes == ("one text",)
+    with pytest.raises(CaseError, match="list of texts"):
+        parse_case(minimal(assumptions={"notes": [1, 2]}))
+
+
+@pytest.mark.parametrize(
+    ("market", "message"),
+    [
+        ({"outside_share": 0.1, "market_elasticity": -1.0}, "either outside_share or market_ela"),
+        ({"market_elasticity": 1.0, "other_sellers": 0.1}, "must be negative"),
+        ({"market_elasticity": -1.0}, r"missing 0\.1 as other_sellers"),
+        ({"other_sellers": 0.05}, r"missing 0\.05 as outside_share"),
+        ({"other_sellers": 10}, "write 0.1"),
+        ({"other_sellers": 0.1, "other_sellers_price": 0}, "must be positive"),
+    ],
+)
+def test_market_shares_must_be_complete_and_consistent(market, message):
+    with pytest.raises(CaseError, match=message):
+        parse_case(minimal(market={"share_basis": "revenue", **market}))
+
+
+def test_one_market_elasticity_holds_for_every_demand_form():
+    data = minimal(market={"other_sellers": 0.1, "market_elasticity": -1.2})
+    data["models"] = {"include": ["logit", "pcaids"]}
+    assert parse_case(data).models[1].market_elasticity == -1.2
+    data["models"]["pcaids"] = {"market_elasticity": -0.8}
+    with pytest.raises(CaseError, match=r"-0\.8 here and -1\.2 in \[market\]"):
+        parse_case(data)

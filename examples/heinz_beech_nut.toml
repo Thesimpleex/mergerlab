@@ -17,8 +17,8 @@ disclaimer = "Illustrative research on public figures and stated assumptions. It
 [market]
 share_basis = "revenue"
 revenue = 865.0            # annual sales of the three firms (inside revenue), million USD
-outside_share = 0.022      # other sellers: 1 - 0.978
-outside_price = 1.0        # assumption: same relative price level as the three brands
+other_sellers = 0.022      # sellers not listed below: 1 - 0.978
+other_sellers_price = 1.0  # assumption: same relative price level as the three brands
 
 [[products]]
 name = "Gerber"
@@ -77,6 +77,6 @@ notes = [
   "Only Heinz's Lerner margin (25%) is assumed; the margins of Gerber and Beech-Nut are implied by each demand form (the linear form takes them from the logit fit). The Monte Carlo draws Heinz's margin uniformly within plus or minus 10 percentage points.",
   "The nesting parameter (0.4, range 0.1 to 0.7) and the PCAIDS market elasticity (-1, range -1.5 to -0.5) are assumptions.",
   "Linear-demand diversion ratios are proportional to market shares in the base case and Dirichlet-perturbed around that in the Monte Carlo.",
-  "The 865 million USD is treated as the sales of the three firms; the outside good comes on top of it. If 865 were the whole market including the 2.2% of other sellers, all dollar amounts would be 2.2% smaller.",
-  "The outside good (2.2% of revenue, other sellers) is assumed to be priced like the three brands and to be an atomistic fringe in the concentration screens.",
+  "The 865 million USD is treated as the sales of the three firms; other sellers come on top of it. If 865 were the whole market including the 2.2% of other sellers, all dollar amounts would be 2.2% smaller.",
+  "Other sellers (2.2% of revenue) are assumed to be priced like the three brands and to keep their prices. They are the only alternative to the three brands under logit, nested logit, CES and linear demand, so these forms imply different market elasticities. In the concentration screens they count in the market but not in the HHI.",
 ]

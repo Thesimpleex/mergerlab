@@ -10,9 +10,8 @@ the message names the file, the line and the nearest valid key.
 
 - `[case]`: `name`, `description`, `currency`, `period`, `revenue_unit`, `source`, `disclaimer`.
 - `[market]`: `share_basis` (`"revenue"` or `"quantity"`); `revenue` (sales of the listed products,
-  in `revenue_unit`; without it amounts are printed as a percentage of sales); `outside_share` (omit
-  it if the product shares sum to one); `outside_price` (needed to convert shares that include an
-  outside good between revenue and quantity).
+  in `revenue_unit`; without it amounts are printed as a percentage of sales); `other_sellers` and
+  `other_sellers_price`; `outside_share` and `outside_price`; `market_elasticity`. See below.
 - `[[products]]`, one block per product: `name`, `owner` (default: the name), `price` (default 1),
   `share`, `margin` (Lerner) or `margin_absolute`, `nest` (for nested logit).
 - `[merger]`: `parties` (owner names), `efficiency` (proportional marginal-cost saving on the merging
@@ -28,6 +27,29 @@ the message names the file, the line and the nearest valid key.
 - `[uncertainty]`: `draws`, `seed` and the ranges `margin_halfwidth`, `sigma_range`,
   `market_elasticity_range`, `outside_share_range`, `diversion_concentration`. The Monte Carlo bands
   draw from these ranges and `mergerlab sensitivity` moves each input across them.
-- `[screens]`: `rulesets` (`us2023`, `us2010`, `eu2004`), `outside` (`"atomistic"` or `"exclude"`).
-- `[hypothetical_monopolist]`: `products`, `ssnip`.
-- `[assumptions]`: `notes`, printed in the memo.
+- `[screens]`: `rulesets` (default `us2023`, `us2010`, `eu2026`; `eu2004` for EU mergers notified
+  before 2027); `outside`: `"exclude"` leaves the outside good out of the market shares, `"atomistic"`
+  (default) counts it as a fringe of small sellers.
+- `[hypothetical_monopolist]`: `products`, at least one of them sold by a merging firm; `ssnip`.
+- `[assumptions]`: `notes`, a list of texts printed in the memo.
+
+## Other sellers, outside good, market elasticity
+
+Other sellers compete in the market but are not listed: they count in every market share, and their
+prices stay fixed. The outside good is what customers buy when they leave the market: it belongs to
+the demand of logit, nested logit, CES and linear, but not to the market shares and the HHI, so set
+`outside = "exclude"` in `[screens]`.
+
+The shares of the products, `other_sellers` and `outside_share` sum to one. How many customers leave
+the market is stated in one of two ways:
+
+- `outside_share`: the share of the outside good, if it is known. `outside_price` is needed when the
+  shares have to be converted between revenue and units. Each demand form then implies its own market
+  elasticity, which is printed; PCAIDS has no outside good and takes `market_elasticity` from
+  `[models.pcaids]`.
+- `market_elasticity`, for example `-1.0`, if it is not: a price increase of 1% by all sellers lowers
+  the units sold in the market by 1%. Every demand form is calibrated to it. It must be weaker than
+  the elasticity of a single firm, `1 / margin`.
+
+A file with `other_sellers` and neither of the two treats these sellers as the only alternative to the
+listed products. Without `other_sellers_price` they charge the average price per unit.

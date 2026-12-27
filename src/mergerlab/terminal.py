@@ -12,13 +12,21 @@ from rich.text import Text
 
 from . import __version__
 from .case import Analysis, Case
-from .formatting import amount, in_sentence, join_names, pct, points
+from .formatting import (
+    amount,
+    in_sentence,
+    join_names,
+    pct,
+    points,
+    sentence,
+    status_words,
+)
 from .quick import QuickCase
 from .remedies import RemedyReport
 from .screens import Concentration, GuidelineResult
 from .sensitivity import SensitivityEnd, SensitivityReport, SensitivityRow
 from .simulate import MODEL_LABELS
-from .summary import Summary, summarize
+from .summary import Summary, elasticity_sentence, summarize
 from .supply import DEFAULT_GATE
 
 _MIN_PIPED_WIDTH = 120
@@ -32,7 +40,9 @@ STATUS_STYLE = {
     "warrants_scrutiny": ("yellow", "scrutiny"),
     "unlikely_concerns": ("green", "unlikely"),
     "no_presumption": ("default", "no presumption"),
+    "no_indicator": ("yellow", "no all-clear"),
 }
+_WIDER = "a wider terminal or --json shows them."
 
 
 def make_console() -> Console:
@@ -77,13 +87,16 @@ def _money_unit(case: Case) -> str:
 
 
 def screens_table(
-    console: Console, results: Sequence[GuidelineResult], conc: Concentration
+    console: Console,
+    results: Sequence[GuidelineResult],
+    conc: Concentration,
+    remark: str = "",
 ) -> None:
     _title(
         console,
         "Concentration screens",
         f"HHI {points(conc.hhi_pre)} -> {points(conc.hhi_post)} "
-        f"(+{points(conc.delta_hhi)}), merged share {conc.merged_share:.1%}",
+        f"(+{points(conc.delta_hhi)}), merged share {conc.merged_share:.1%}{remark}",
     )
     table = _table()
     table.add_column("Rule set", overflow="fold")
@@ -93,6 +106,13 @@ def screens_table(
         colour, word = STATUS_STYLE[r.status]
         table.add_row(r.name, Text(word, style=colour), Text(r.reference, style="dim"))
     console.print(table)
+
+
+def _screens_remark(case: Case) -> str:
+    """What the shares behind the screens leave out, if anything."""
+    if case.market.shares.has_outside and case.outside == "exclude":
+        return ", outside good not counted"
+    return ""
 
 
 def _market_table(console: Console, an: Analysis) -> None:
@@ -114,6 +134,8 @@ def _market_table(console: Console, an: Analysis) -> None:
             f"{m.shares.values[i]:.1%}",
             "-" if lerner[i] != lerner[i] else f"{lerner[i]:.1%}",
         )
+    if m.shares.others is not None:
+        table.add_row("Other sellers", "", "", f"{m.shares.others:.1%}", "")
     if m.shares.has_outside:
         table.add_row("Outside good", "", "", f"{m.shares.outside:.1%}", "")
     _title(console, "Market", "* merging parties")
@@ -140,7 +162,7 @@ def _answer(console: Console, an: Analysis, s: Summary) -> None:
             (span(s.point_range, True), "bold red"),
             f"{basis}. Marginal-cost saving that keeps prices flat: ",
             (span(s.cmcr_range, False) if s.cmcr_range[1] < 1 else above, "bold"),
-            ".",
+            " on average." if low < 1 and s.cmcr_range[1] < 1 else ".",
         )
     )
     console.print()
@@ -157,10 +179,15 @@ def _effects_table(console: Console, an: Analysis, s: Summary, notes: bool = Tru
         else "; amounts in % of the listed products' sales"
     )
     _title(console, "Price effects by demand form", detail)
-    # single products are dropped first; then prices and savings go into separate tables
-    for layout in ((_FORM + _PARTIES + _PRICES + _SAVINGS,), (_FORM + _PRICES + _SAVINGS,)):
-        tables = [_effects_rows(an, s, columns) for columns in layout]
-        if all(_natural_width(console, t) <= console.width for t in tables):
+    # the values of single products are dropped first; then prices and savings go into two tables
+    dropped = ""
+    for groups, left_out in (
+        (_FORM + _PARTIES + _PRICES + _PARTY_SAVINGS + _SAVINGS, ""),
+        (_FORM + _PARTIES + _PRICES + _SAVINGS, "CMCR of each product"),
+        (_FORM + _PRICES + _SAVINGS, "Price change and CMCR of each product"),
+    ):
+        tables, dropped = [_effects_rows(an, s, groups)], left_out
+        if _natural_width(console, tables[0]) <= console.width:
             break
     else:
         tables = [_effects_rows(an, s, _FORM + _PRICES), _effects_rows(an, s, _FORM + _SAVINGS)]
@@ -168,12 +195,14 @@ def _effects_table(console: Console, an: Analysis, s: Summary, notes: bool = Tru
         if i:
             console.print()
         console.print(table)
+    if dropped:
+        console.print(Text(f"{dropped}: {_WIDER}", style="dim"))
     for r in s.rows:
         if r.status != "ok":
             console.print(
                 Text.assemble(
                     (f"{r.label}: ", "red"),
-                    (f"{r.status.replace('_', ' ')}. {r.message or ''}", "dim"),
+                    (f"{status_words(r.status)}. {sentence(r.message)}", "dim"),
                 )
             )
         for note in r.notes if notes else ():
@@ -181,14 +210,18 @@ def _effects_table(console: Console, an: Analysis, s: Summary, notes: bool = Tru
     console.print(
         Text(
             "CMCR: compensating marginal cost reduction, the saving on each merging product that "
-            "would keep all prices flat. Synergies: the same as an amount."
+            "would keep all prices flat, averaged by sales. Synergies: the same as an amount."
             + (IMPOSSIBLE if s.cmcr_range is not None and s.cmcr_range[1] >= 1 else ""),
             style="dim",
         )
     )
+    elasticities = elasticity_sentence(an, s.rows)
+    if elasticities:
+        console.print(Text(elasticities, style="dim"))
 
 
 _FORM, _PARTIES, _PRICES, _SAVINGS = ("form",), ("party",), ("average", "band"), ("saving",)
+_PARTY_SAVINGS = ("party saving",)
 
 
 def _natural_width(console: Console, table: Table) -> int:
@@ -204,11 +237,14 @@ def _effects_rows(an: Analysis, s: Summary, groups: Sequence[str]) -> Table:
     def value(x: float | None) -> str:
         return amount(x, sales, s.absolute_scale, case.currency, case.revenue_unit)
 
+    labels = case.market.labels
     columns: list[tuple[str, str]] = [("form", "Demand form")]
-    columns += [("party", case.market.labels[i]) for i in an.simulation.parties]
+    columns += [("party", labels[i]) for i in an.simulation.parties]
     columns.append(("average", "Average"))
     if s.mc_draws:
         columns.append(("band", "MC median [5%, 95%]"))
+    if len(an.simulation.parties) > 1:
+        columns += [("party saving", f"CMCR {labels[i]}") for i in an.simulation.parties]
     columns += [("saving", "CMCR"), ("saving", "Synergies"), ("saving", "Consumer harm")]
     keep = [k for k, (group, _) in enumerate(columns) if group in groups]
     table = _table()
@@ -224,7 +260,7 @@ def _effects_rows(an: Analysis, s: Summary, groups: Sequence[str]) -> Table:
     for r in s.rows:
         cells: list[str | Text]
         if r.status != "ok":
-            failed = Text(r.status.replace("_", " "), style="red")
+            failed = Text(status_words(r.status), style="red")
             cells = [r.label, *[""] * n_parties, failed if "average" in groups else ""]
             cells += [""] * (len(columns) - len(cells))
         else:
@@ -232,6 +268,7 @@ def _effects_rows(an: Analysis, s: Summary, groups: Sequence[str]) -> Table:
             cells.append(Text(pct(r.average_change), style="bold"))
             if s.mc_draws:
                 cells.append("-" if r.band is None else _band(r.band))
+            cells += [pct(x, signed=False) for x in r.cmcr]
             cells += [
                 pct(r.cmcr_average, signed=False),
                 value(r.synergy_total),
@@ -239,9 +276,10 @@ def _effects_rows(an: Analysis, s: Summary, groups: Sequence[str]) -> Table:
             ]
         table.add_row(*[cells[k] for k in keep])
     if s.ensemble_band is not None:
-        label = "Ensemble (equal weight)" if "party" in groups else "Ensemble"
+        label = "All forms (equal weight)" if "party" in groups else "All forms"
         saving = pct(s.ensemble_cmcr_band[1], signed=False) if s.ensemble_cmcr_band else "-"
-        total = [label, *[""] * (n_parties + 1), _band(s.ensemble_band), saving, "", ""]
+        total = [label, *[""] * (n_parties + 1), _band(s.ensemble_band)]
+        total += [*[""] * n_parties, saving, "", ""]
         table.add_row(*[Text(total[k], style="dim") for k in keep])
     return table
 
@@ -281,6 +319,8 @@ def render_analysis(console: Console, an: Analysis, s: Summary | None = None) ->
     s = s or summarize(an)
     case = an.case
     meta = f"{case.market.shares.basis.value} shares"
+    if case.market.market_elasticity is not None:
+        meta += f" · market elasticity {case.market.market_elasticity:.4g}"
     if s.mc_draws:
         seed = an.monte_carlo.seed if an.monte_carlo is not None else case.seed
         meta += f" · {s.mc_draws:,} Monte Carlo draws · seed {seed}"
@@ -291,7 +331,9 @@ def render_analysis(console: Console, an: Analysis, s: Summary | None = None) ->
     _answer(console, an, s)
     _market_table(console, an)
     console.print()
-    screens_table(console, an.simulation.screens, an.simulation.concentration)
+    screens_table(
+        console, an.simulation.screens, an.simulation.concentration, _screens_remark(case)
+    )
     console.print()
     _effects_table(console, an, s)
     console.print()
@@ -303,15 +345,17 @@ def render_quick(console: Console, q: QuickCase, an: Analysis, s: Summary | None
     s = s or summarize(an)
     _header(console, q.case, f"{q.case.market.shares.basis.value} shares, one margin")
     _answer(console, an, s)
-    screens_table(console, an.simulation.screens, an.simulation.concentration)
+    screens_table(
+        console, an.simulation.screens, an.simulation.concentration, _screens_remark(q.case)
+    )
     console.print()
     _effects_table(console, an, s, notes=False)
     console.print()
     _title(console, "Assumptions behind these numbers")
     _pairs(console, q.assumptions)
     console.print()
-    _title(console, "Not identified by these inputs")
-    _pairs(console, q.not_identified)
+    _title(console, "Needs one more assumption")
+    _pairs(console, q.needs_assumption)
 
 
 def _pairs(console: Console, pairs: Sequence[tuple[str, str]]) -> None:
@@ -416,7 +460,8 @@ def headline(r: SensitivityReport) -> str:
         top = r.rows[0]
         lo, hi = top.effects
         parts.append(
-            f"Largest driver: {in_sentence(top.label)} under {top.form}, {pct(lo)} to {pct(hi)}"
+            f"Largest driver: {in_sentence(top.label)} under {in_sentence(top.form)}, "
+            f"{pct(lo)} to {pct(hi)}"
         )
     if r.form_range is not None and len(r.base) > 1:
         (lo_form, lo_v), (hi_form, hi_v) = r.form_range
@@ -555,7 +600,7 @@ def _breakeven_table(console: Console, case: Case, r: SensitivityReport) -> None
             row = [
                 b.form,
                 pct(b.average_change_without),
-                pct(b.saving, signed=False) if b.ok else b.status.replace("_", " "),
+                pct(b.saving, signed=False) if b.ok else status_words(b.status),
                 *([value(b.saving_amount)] if with_amounts else []),
                 pct(b.cmcr_average, signed=False),
                 *([value(b.cmcr_amount)] if with_amounts else []),
@@ -577,11 +622,16 @@ def _breakeven_table(console: Console, case: Case, r: SensitivityReport) -> None
         if _natural_width(console, table) <= console.width:
             break
     console.print(table)
-    if not layout[0]:
-        console.print(Text("Amounts need a wider terminal, or --json.", style="dim"))
+    left_out = [
+        name
+        for name, shown in zip(("Prices at break-even", "Amounts"), reversed(layout), strict=True)
+        if not shown
+    ]
+    if left_out:
+        console.print(Text(f"{join_names(left_out)}: {_WIDER}", style="dim"))
     for b in r.breakeven:
-        if b.status in ("not_reachable", "solver_failed"):
-            console.print(Text(f"{b.form}: {b.message}.", style="dim"))
+        if b.message and b.status != "calibration_failed":
+            console.print(Text(f"{b.form}: {sentence(b.message)}", style="dim"))
     console.print(
         Text(
             "Break-even: one saving for all merging products that leaves their average price "
@@ -624,12 +674,12 @@ def render_remedies(console: Console, case: Case, r: RemedyReport) -> None:
 
     has_harm = any(v is not None for o in r.options for v in o.remaining.values())
 
-    def build(with_owner: bool) -> Table:
+    def build(with_owner: bool, shown: Sequence[str]) -> Table:
         table = _table()
         table.add_column("Divested product", overflow="fold")
         if with_owner:
             table.add_column("Owner", overflow="fold")
-        for k in kinds:
+        for k in shown:
             table.add_column(MODEL_LABELS[k], justify="right", overflow="fold")
         table.add_column("Mean", justify="right", no_wrap=True)
         table.add_column("Price change", justify="right", no_wrap=True)
@@ -638,7 +688,7 @@ def render_remedies(console: Console, case: Case, r: RemedyReport) -> None:
         table.add_row(
             Text("none", style="dim"),
             *([""] if with_owner else []),
-            *[full] * (len(kinds) + 1),
+            *[full] * (len(shown) + 1),
             span([r.average_change[k] for k in kinds]),
             f"+{points(r.concentration.delta_hhi)}",
         )
@@ -647,17 +697,25 @@ def render_remedies(console: Console, case: Case, r: RemedyReport) -> None:
             table.add_row(
                 Text(name, style="bold" if rank == 0 else ""),
                 *([Text(o.owner)] if with_owner else []),
-                *[share(o.remaining[k]) for k in kinds],
+                *[share(o.remaining[k]) for k in shown],
                 Text(share(o.mean_remaining), style="bold"),
                 span([o.average_change[k] for k in kinds]),
                 f"{o.concentration.delta_hhi:+,.0f}",
             )
         return table
 
-    table = build(True)
-    if _natural_width(console, table) > console.width:
-        table = build(False)
+    left_out = ""
+    for with_owner, shown, missing in (
+        (True, kinds, ""),
+        (False, kinds, "Owners"),
+        (False, [], "Owners and the harm left under each demand form"),
+    ):
+        table, left_out = build(with_owner, shown), missing
+        if _natural_width(console, table) <= console.width:
+            break
     console.print(table)
+    if left_out:
+        console.print(Text(f"{left_out}: {_WIDER}", style="dim"))
     console.print(
         Text(
             "Mean: average over the demand forms, the ranking criterion. Price change: average of "
@@ -707,20 +765,25 @@ def render_start(console: Console) -> None:
     console.print()
     first = [
         ("mergerlab demo", "a worked case: Heinz / Beech-Nut, 2001"),
-        ("mergerlab quick --shares 30 25 20 15 --merge 1 2 --margin 40", "your numbers, one line"),
-        ("mergerlab init my_case.toml", "a commented case file to edit"),
+        ("mergerlab quick --shares 30 25 25 20 --merge 1 2 --margin 40", "your numbers, one line"),
+        ("mergerlab screen --shares 30 25 25 20 --merge 1 2", "guideline screens only"),
     ]
     then = [
+        ("mergerlab init my_case.toml", "write a commented case file to edit"),
         ("mergerlab simulate my_case.toml --report memo.html", "price effects, with a memo"),
         ("mergerlab sensitivity my_case.toml", "which assumption drives the answer"),
-        ("mergerlab remedies my_case.toml", "firms with several brands: which one to divest"),
-        ("mergerlab screen --shares 30 25 20 15 --merge 1 2", "guideline screens only"),
     ]
-    width = max(len(c) for c, _ in first + then)
-    for title, commands in (("Start here", first), ("With a case file", then)):
+    brands = [
+        ("mergerlab init brands.toml --template multi-product", "firms with several brands each"),
+        ("mergerlab remedies brands.toml", "which brand to divest"),
+    ]
+    groups = (("Start here", first), ("With a case file", then), ("Remedies", brands))
+    listed = [pair for _, commands in groups for pair in commands]
+    width = max(len(c) for c, _ in listed)
+    for title, commands in groups:
         console.print(Text(title, style="bold"))
         for command, what in commands:
-            if width + 4 + max(len(w) for _, w in first + then) <= console.width:
+            if width + 4 + max(len(w) for _, w in listed) <= console.width:
                 console.print(Text.assemble(f"  {command:<{width}}  ", (what, "dim")))
             else:
                 console.print(Text.assemble(f"  {command}\n", (f"      {what}", "dim")))

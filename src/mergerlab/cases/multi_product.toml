@@ -15,7 +15,7 @@ disclaimer = "Hypothetical example. Model output, not legal, antitrust or invest
 [market]
 share_basis = "revenue"
 revenue = 800.0
-outside_share = 0.18
+outside_share = 0.18         # alternatives outside the market
 outside_price = 1.2
 
 [[products]]
@@ -74,6 +74,9 @@ margin_halfwidth = 0.10
 sigma_range = [0.1, 0.5]
 outside_share_range = [0.10, 0.30]
 diversion_concentration = 30.0
+
+[screens]
+outside = "exclude"          # the outside good is no part of the market
 
 [assumptions]
 notes = [
